@@ -36,11 +36,11 @@ describe('cuts path: what must not run', () => {
     expect(analyze).toMatch(/const deliveryAllowed =\s*!deliveryDenied &&/);
   });
   it('B-roll, Director, occupancy, cutout and layout calls all live in the else of the captions-only branch', () => {
-    const elseBlock = between('} else {\n      const userBrollAssets = await describeUserBrollAssets(', '// --- Stage C2: generated motion graphics (opt-in)');
+    const elseBlock = between('} else {\n      // 2026-12-08 (POLISH_LAYERED_EXPLAINER_ASSETS', '// --- Stage C2: generated motion graphics (opt-in)');
     for (const call of ['describeUserBrollAssets(', 'measureOccupancy(', 'detectSpeakerCutout(', 'planBRoll(', 'composeBeautifulLayout(', 'resolveDirectedZooms(']) expect(elseBlock).toContain(call);
     for (const call of ['describeUserBrollAssets(', 'measureOccupancy(', 'detectSpeakerCutout(', 'planBRoll(', 'composeBeautifulLayout(', 'resolveDirectedZooms(']) expect(analyze.split(call).length - 1, call).toBeGreaterThanOrEqual(1);
     // the captions-only branch itself uses only the pure caption plan
-    const captionsBranch = between('    if (captionsOnly) {', '} else {\n      const userBrollAssets = await describeUserBrollAssets(');
+    const captionsBranch = between('    if (captionsOnly) {', '} else {\n      // 2026-12-08 (POLISH_LAYERED_EXPLAINER_ASSETS');
     for (const call of ['planBRoll(', 'measureOccupancy(', 'describeUserBrollAssets(', 'classifyContent(', 'runMotionGraphicsStage(']) expect(captionsBranch).not.toContain(call);
     expect(captionsBranch).toContain('captionsOnlyVisualPlan(');
   });

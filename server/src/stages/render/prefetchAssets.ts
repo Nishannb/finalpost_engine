@@ -224,7 +224,9 @@ export async function prefetchBlueprintMedia(
         name,
         url === blueprint.videoUrl,
         url === blueprint.speakerCutout?.videoUrl ||
-        url === blueprint.subjectForeground?.videoUrl,
+        url === blueprint.subjectForeground?.videoUrl ||
+        // the Subject Stage person cutout is an alpha WebM too: re-encoding it to H.264 stripped the alpha and renamed it .mp4, so the stage judged it invalid and fell back to plain footage
+        url === blueprint.subjectStage?.matteUrl,
       );
       urlMap.set(url, `${publicPrefix}/${publicName}`);
       log.info({name: publicName, bytesHint: url.slice(0, 96)}, 'prefetched');

@@ -8,6 +8,10 @@ import {randomUUID} from 'node:crypto';
 
 import {EngineError, isEngineError, toEngineError} from '../lib/errors.ts';
 import {stageLogger} from '../lib/logger.ts';
+import {analysisStyleOf, fallBackRoute, fallbackNote, initialPipelineRoute, isLayeredJob, layeredAnalysisFailure, type LayeredFallbackReason, type PipelineRoute} from '../lib/kineticRouting.ts';
+import {probeMedia} from '../media/ffmpeg.ts';
+import {remoteRvmConfigured} from '../media/remoteRvm.ts';
+import {SUBJECT_STAGE_MATTE} from '../stages/subjectStage/subjectStageConfig.ts';
 import {notifyCreatorEditDone, reopenCallback, stageCallback, type CreatorCallback, type EditNotificationType} from '../http/notifyCreator.ts';
 import {randomUUID as workerUuid} from 'node:crypto';
 
@@ -119,6 +123,10 @@ export async function createCaptionsEditJob(input: {
     ...(input.style ? {style: input.style} : {}),
     ...(input.style ? {degraded: Boolean(input.degraded), degradedReasons: input.degradedReasons ?? []} : {}),
     ...(input.footageKind ? {footageKind: input.footageKind} : {}),
+    ...(() => {
+      const route = initialPipelineRoute({style: input.style, userId: input.userId, mode: env.KINETIC_TYPOGRAPHY_ROUTE, allowedUserIds: env.LAYERED_EXPLAINER_USER_IDS, now});
+      return route ? {pipelineRoute: route} : {};
+    })(),
     createdAt: now,
     updatedAt: now,
   };
@@ -413,6 +421,11 @@ async function waitForAnalysis(
         job.degradedReasons = analysis.degradedReasons ?? [];
         job.styleNotes = analysis.styleNotes ?? [];
       }
+      // 2026-12-08: a Layered Explainer job (or one that fell back from it) shows its pipeline in the style notes; a default-route job's notes are exactly as before
+      if (job.pipelineRoute && (job.pipelineRoute.resolvedPipeline === 'layered_explainer' || job.pipelineRoute.fallback)) {
+        const note = fallbackNote(job.pipelineRoute);
+        job.styleNotes = [...(job.styleNotes ?? []).filter(n => !n.startsWith('pipeline:') && !n.startsWith('pipeline_fallback:')), `pipeline:${job.pipelineRoute.resolvedPipeline}`, ...(note ? [note] : [])];
+      }
       const rawSec = rawSourceDurationSec(analysis.blueprint);
       if (rawSec !== undefined) {
         job.sourceDurationSec = rawSec;
@@ -467,6 +480,11 @@ async function waitForRenderJob(job: CaptionsEditJob): Promise<void> {
       return;
     }
     if (render.status === 'failed') {
+      // 2026-12-08: a Layered Explainer render that fails is redone ONCE as kinetic_typography_old (its own analysis + render); the old pipeline failing fails the job
+      if (isLayeredJob(job)) {
+        await reanalyzeAsOld(job, 'render_failed', `${render.errorCode || 'render_failed'}:${(render.errorMessage || '').slice(0, 80)}`, 'render');
+        return;
+      }
       await failJob(
         job,
         render.errorCode || 'render_failed',
@@ -720,6 +738,12 @@ async function runFullEditPipeline(job: CaptionsEditJob): Promise<void> {
   job.progress = 0.08;
   job.updatedAt = new Date().toISOString();
   await saveCaptionsEditJob(job);
+  // 2026-12-08: a Layered Explainer job that cannot run it (too long, no remote GPU matte) becomes kinetic_typography_old BEFORE any paid analysis
+  if (isLayeredJob(job)) {
+    const pre = await layeredPreAnalysisCheck(job);
+    if (pre) recordFallback(job, pre.reason, pre.detail, 'pre_analysis');
+    await saveCaptionsEditJob(job);
+  }
 
   const options = job.fullEdit ?? {};
   const analysis = await startWithRetry(() =>
@@ -732,7 +756,7 @@ async function runFullEditPipeline(job: CaptionsEditJob): Promise<void> {
       ...(!isKineticJob(job) && options.userBrollUrls?.length ? {userBrollUrls: options.userBrollUrls} : {}),
       ...(!isKineticJob(job) && options.subjectCutoutUrl ? {subjectCutoutUrl: options.subjectCutoutUrl} : {}),
       ...(job.captionPreset ? {captionPreset: job.captionPreset} : {}), // V1: the creator's selected preset becomes Kinetic's visual identity (analyzeVideo -> resolveKineticIdentity)
-      ...(job.style ? {style: job.style} : {}), // startAnalysis resolves its flags (lib/styleRun.ts)
+      ...analysisStyleOf(job), // startAnalysis resolves its flags (lib/styleRun.ts); a Layered Explainer job runs subject_stage + layered (lib/kineticRouting.ts)
       ...(job.footageKind ? {footageKind: job.footageKind} : {}), // only 'camera' may enter Kinetic V2 (lib/footageKind.ts)
     }),
   );
@@ -742,10 +766,89 @@ async function runFullEditPipeline(job: CaptionsEditJob): Promise<void> {
   await continueFullEditAfterAnalysis(job);
 }
 
+/** 2026-12-08: why a Layered Explainer job cannot start as one (checked before any paid analysis), or null. Free: a header-only probe of the uploaded source. */
+async function layeredPreAnalysisCheck(job: CaptionsEditJob): Promise<{reason: LayeredFallbackReason; detail: string} | null> {
+  // this engine host is CPU-only: Layered Explainer needs the remote GPU matte worker
+  if (!remoteRvmConfigured()) return {reason: 'no_remote_matte_backend', detail: 'RVM_REMOTE_URL/RVM_REMOTE_TOKEN unset'};
+  const limit = Math.min(Math.max(0, env.LAYERED_EXPLAINER_MAX_SOURCE_SEC), SUBJECT_STAGE_MATTE.maxVideoSec);
+  try {
+    const probe = await probeMedia(job.sourcePublicUrl);
+    if (!(probe.durationSec > 0)) return {reason: 'source_probe_failed', detail: 'no_duration'};
+    if (probe.durationSec > limit) return {reason: 'source_too_long', detail: `${probe.durationSec.toFixed(1)}s>${limit}s`};
+    return null;
+  } catch (error) {
+    return {reason: 'source_probe_failed', detail: error instanceof Error ? error.message.slice(0, 80) : 'unknown'};
+  }
+}
+
+/** Records a Layered Explainer -> kinetic_typography_old fallback on the job (once), logged and visible in its style notes. */
+function recordFallback(job: CaptionsEditJob, reason: LayeredFallbackReason, detail: string, stage: NonNullable<PipelineRoute['fallback']>['stage']): boolean {
+  const next = fallBackRoute(job.pipelineRoute, {reason, detail, stage, now: new Date().toISOString()});
+  if (!next) return false;
+  job.pipelineRoute = next;
+  job.styleNotes = [...(job.styleNotes ?? []).filter(n => !n.startsWith('pipeline:') && !n.startsWith('pipeline_fallback:')), 'pipeline:kinetic_typography_old', `pipeline_fallback:kinetic_typography_old:${reason}:${detail}`.slice(0, 200)];
+  job.updatedAt = new Date().toISOString();
+  log.warn({editJobId: job.editJobId, requestedStyle: 'kinetic_typography', from: 'layered_explainer', resolvedPipeline: 'kinetic_typography_old', reason, detail, stage}, 'layered explainer fallback');
+  return true;
+}
+
+/**
+ * 2026-12-08: the Layered Explainer analysis (or its render) cannot ship: redo the job ONCE as kinetic_typography_old. The transcript is reused (the Groq cache is
+ * keyed by the audio); the creator's uploads are kept as the old pipeline's assets (no second asset gate when they already answered). A second failure fails the job.
+ */
+async function reanalyzeAsOld(job: CaptionsEditJob, reason: LayeredFallbackReason, detail: string, stage: NonNullable<PipelineRoute['fallback']>['stage']): Promise<void> {
+  if (!recordFallback(job, reason, detail, stage)) {
+    await failJob(job, 'analysis_failed', 'The edit could not be completed. Try again.');
+    return;
+  }
+  job.status = 'analyzing';
+  job.progress = 0.3;
+  job.blueprintId = undefined;
+  job.renderJobId = undefined;
+  // never leave the Layered analysis attached to a job whose route is now old: a restart here must not ship the Layered plan under the old pipeline's name
+  job.analysisJobId = undefined;
+  await saveCaptionsEditJob(job);
+  const bindings = job.labeledAssetBindings ?? [];
+  const urls = bindings.flatMap(b => [b.assetUrl, ...(b.assetUrls ?? [])]).map(u => (u || '').trim()).filter(Boolean);
+  try {
+    const analysis = await startWithRetry(() =>
+      startAnalysis({
+        userId: job.userId,
+        videoUrl: job.sourcePublicUrl,
+        languageCode: job.languageCode,
+        useCache: false,
+        captionStyleGuide: job.captionStyleGuide || null,
+        ...(job.captionPreset ? {captionPreset: job.captionPreset} : {}),
+        // the creator's answers to the LAYERED requests: their files go to the old pipeline as its assets; the layered brief / bindings are not its own, so not passed
+        ...(urls.length ? {userBrollUrls: urls} : {}),
+        ...analysisStyleOf(job),
+        ...(job.footageKind ? {footageKind: job.footageKind} : {}),
+      }),
+    );
+    job.analysisJobId = analysis.analysisJobId;
+    if (job.labeledAssetBindings) job.assetsAnalysisStarted = true;
+    job.updatedAt = new Date().toISOString();
+    await saveCaptionsEditJob(job);
+  } catch (error) {
+    log.error({editJobId: job.editJobId, error}, 'kinetic_typography_old fallback analysis could not start');
+    await failJob(job, 'analysis_failed', 'The edit could not be completed. Try again.');
+    return;
+  }
+  await continueFullEditAfterAnalysis(job);
+}
+
 async function continueFullEditAfterAnalysis(job: CaptionsEditJob): Promise<void> {
   const analysis = await waitForAnalysis(job);
   if (!analysis?.blueprint) {
     return;
+  }
+  // 2026-12-08: a Layered Explainer analysis that cannot ship as Layered Explainer (Subject Stage / matte / layered composition) is never shipped reduced: kinetic_typography_old
+  if (isLayeredJob(job)) {
+    const failure = layeredAnalysisFailure({degradedReasons: analysis.degradedReasons, warnings: (analysis.blueprint as {stats?: {warnings?: string[]}}).stats?.warnings});
+    if (failure) {
+      await reanalyzeAsOld(job, failure.reason, failure.detail, 'analysis');
+      return;
+    }
   }
   const blueprint = analysis.blueprint;
   job.blueprintId = blueprint.blueprintId;
@@ -966,7 +1069,7 @@ async function resumeFullEditAfterAssets(job: CaptionsEditJob): Promise<void> {
         labeledAssetBindings: bindings,
         ...(job.assetBrief ? {priorAssetBrief: job.assetBrief} : {}),
         ...(!isKineticJob(job) && options.subjectCutoutUrl ? {subjectCutoutUrl: options.subjectCutoutUrl} : {}),
-        ...(job.style ? {style: job.style} : {}), // startAnalysis resolves its flags (lib/styleRun.ts)
+        ...analysisStyleOf(job), // startAnalysis resolves its flags (lib/styleRun.ts); Layered Explainer = subject_stage + layered
         ...(job.footageKind ? {footageKind: job.footageKind} : {}), // only 'camera' may enter Kinetic V2 (lib/footageKind.ts)
       }),
     );

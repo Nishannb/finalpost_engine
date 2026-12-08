@@ -101,6 +101,8 @@ export async function startAnalysis(input: {
   style?: EditStyleId;
   /** What the caller says the video is (lib/footageKind.ts); absent = 'unknown'. Only 'camera' may enter Kinetic V2. */
   footageKind?: FootageKind;
+  /** 2026-12-08: this job is a Layered Explainer run (style subject_stage; lib/kineticRouting.ts): layered asset requests on for this job only */
+  layeredExplainer?: boolean;
 }): Promise<AnalysisJob> {
   const basicCaptions = Boolean(input.basicCaptions);
   if (basicCaptions) {
@@ -116,7 +118,10 @@ export async function startAnalysis(input: {
     ...bindingUrls,
   ]
     .filter((url, index, all) => all.indexOf(url) === index)
-    .slice(0, 16);
+    // 2026-12-08 P5: 60 (was 16) = 12 assets the paid model may describe + 48 that answer a layered asset request (described by the request, no model call). At 16 a creator's
+    // 17th+ answer was silently dropped before analysis. Cost is unchanged: describeUserBrollAssets still describes at most 12 by model (and without the layered flag only the
+    // first 12 urls are used at all, as before).
+    .slice(0, 60);
   const labeledAssetBindings = input.labeledAssetBindings ?? [];
   const scriptKey = (input.scriptText || '').trim().slice(0, 800);
   // WP1: resolved once per job from server configuration (never from the request), so the cache key and the run agree.
@@ -125,7 +130,7 @@ export async function startAnalysis(input: {
   if (unknownProfile) log.warn({value: unknownProfile, resolved: envProfile}, 'PRODUCT_EDIT_PROFILE is not legacy, mvp, cuts or polish; using the default (cuts)');
   // Edit styles: a styled job's profile / flags / Gemini cap / key fragment, resolved once (null = unstyled: everything below is exactly the env path).
   const styleRun = input.style
-    ? resolveStyleRun({style: input.style, engineFlags: env.EDIT_STYLES_ENGINE_FLAGS, envProfile, env, envGeminiMaxRequests: env.GEMINI_EDIT_MAX_REQUESTS, release: env.V1_KINETIC_RELEASE})
+    ? resolveStyleRun({style: input.style, engineFlags: env.EDIT_STYLES_ENGINE_FLAGS, envProfile, env, envGeminiMaxRequests: env.GEMINI_EDIT_MAX_REQUESTS, release: env.V1_KINETIC_RELEASE, ...(input.layeredExplainer ? {layeredExplainer: true} : {})})
     : null;
   const editProfile = styleRun ? styleRun.profile : envProfile;
   // EffectiveFlags (lib/effectiveFlags.ts): every per-job switch, resolved ONCE here and passed down; the pipeline never reads them from env.

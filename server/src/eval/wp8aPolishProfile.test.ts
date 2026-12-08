@@ -111,7 +111,7 @@ describe('analyzeVideo: the cuts / polish split (source text)', () => {
   });
   it('polish does not take the cuts captions-only skip: captionsOnly still follows visualEditsOn, so a polish run with edits requested reaches the Director branch', () => {
     expect(analyze).toContain('const captionsOnly = !visualEditsOn;');
-    const elseBlock = analyze.slice(analyze.indexOf('} else {\n      const userBrollAssets = await describeUserBrollAssets('), analyze.indexOf('// --- Stage C2: generated motion graphics (opt-in)'));
+    const elseBlock = analyze.slice(analyze.indexOf('} else {\n      // 2026-12-08 (POLISH_LAYERED_EXPLAINER_ASSETS'), analyze.indexOf('// --- Stage C2: generated motion graphics (opt-in)'));
     expect(elseBlock).toContain('planBRoll(');
     expect(elseBlock).toContain('if (mvpLike) {\n        userAssetIdByUrl');
   });

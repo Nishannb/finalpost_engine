@@ -109,6 +109,18 @@ const schema = z.object({
   V1_KINETIC_ACCESS: str(''),
   V1_KINETIC_ALLOWED_USER_IDS: str(''),
   /**
+   * 2026-12-08 Layered Explainer migration (lib/kineticRouting.ts). Which internal pipeline an app request for `kinetic_typography` runs (the app contract is unchanged):
+   *   kinetic_typography_old (DEFAULT) = the standalone Kinetic V2 pipeline exactly as before;
+   *   layered_explainer = every Kinetic job runs Layered Explainer (Subject Stage + layered assets + shared kinetic captions), falling back to kinetic_typography_old when it cannot;
+   *   allowlist = Layered Explainer only for LAYERED_EXPLAINER_USER_IDS (canary), everyone else kinetic_typography_old.
+   * Decided once per job at creation and persisted on it; a job created before this setting existed keeps the old pipeline. Unknown value = kinetic_typography_old.
+   */
+  KINETIC_TYPOGRAPHY_ROUTE: str('kinetic_typography_old'),
+  /** comma-separated account UUIDs for KINETIC_TYPOGRAPHY_ROUTE=allowlist (empty = nobody) */
+  LAYERED_EXPLAINER_USER_IDS: str(''),
+  /** Layered Explainer source-length limit (seconds, RAW upload, probed before any paid analysis): longer = kinetic_typography_old. Never above the Subject Stage 120 s matte ceiling. */
+  LAYERED_EXPLAINER_MAX_SOURCE_SEC: num(120),
+  /**
    * Creators Supabase project URL — required in production for ES256/RS256
    * access tokens (JWKS at `/auth/v1/.well-known/jwks.json`).
    * Example: https://mmyprzatmrfdtodsqaia.supabase.co
@@ -312,6 +324,8 @@ const schema = z.object({
    * Phase 2 only adds the flag, the blueprint contract and the Remotion shells; analyze does not read it yet.
    */
   POLISH_SUBJECT_STAGE: bool(false),
+  // 2026-12-07: layered explainer asset requests for Subject Stage jobs (experimental, default OFF)
+  POLISH_LAYERED_EXPLAINER_ASSETS: bool(false),
   /**
    * Robust Video Matting (RVM) is the ONLY person matte (MediaPipe is retired). It serves (1) the explicit transparent talking-head job (POST /v1/matting/jobs) and (2) the person matte behind
    * KINETIC_TYPE_STORYTELLING environmental typography (text BEHIND the presenter) in analyze, which needs POLISH_MOTION_TEMPLATES. A chroma-key cutout stays the fast path when the backdrop is keyable.

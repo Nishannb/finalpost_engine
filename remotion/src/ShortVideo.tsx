@@ -19,9 +19,10 @@ import {EXPLAINER_PICTURE_OWNING_OVERLAYS, activeExplainerSpanAt, claimBeatForSp
 import {explainerRegions, explainerSplitExpandAt} from './lib/explainerLayouts';
 import {DepthOverlayTrack} from './components/DepthOverlayTrack';
 import {SubjectForegroundTrack} from './components/SubjectForegroundTrack';
-import {KineticTrack} from './kinetic/KineticTrack';import {SubjectStageFront} from './components/SubjectStage/SubjectStageFront';
+import {KineticTrack} from './kinetic/KineticTrack';import {SubjectStageFront} from './components/SubjectStage/SubjectStageFront';import {StageKineticCaptions} from './components/SubjectStage/StageKineticCaptions';
 import {SubjectStageTrack} from './components/SubjectStage/SubjectStageTrack';
-import {combineFilters, stageBackdropFilterAt, stageCompositing, stageForegroundAt} from './components/SubjectStage/stageMotion';
+import {combineFilters, speakerFrameAt, stageBackdropFilterAt, stageCaptionModeAt, stageCompositing, stageForegroundAt, stageSpanAt} from './components/SubjectStage/stageMotion';
+import {StageSpeakerFrame} from './components/SubjectStage/StageSpeakerFrame';
 import {TextBehindSubjectTrack} from './components/TextBehindSubjectTrack';
 import {InsetRevealTrack} from './components/InsetRevealTrack';
 import {HookTitle} from './components/HookTitle';
@@ -174,7 +175,13 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
   // 2026-11-28 (owner): the simple captions inside a Kinetic B-roll window (split or full-frame cutaway) never sit in a box: outlined text instead
   const kineticBrollNow = kineticSplit || overlays.some(overlay => overlay.kineticMotion && overlay.layout === 'cutaway' && timeSec >= overlay.start && timeSec < overlay.end);
   const captionBand = blueprint.captionWords.length > 0 ? (splitCaptions?.band ?? generatedCaptions.band) : null;
-  const captionTemplateId = style.captionTemplate || blueprint.captionDirection?.template;
+  // Layered explainer: over the stage's own full-frame B-roll (its cutaways) the captions are the plain Basic template (its own direction, no design tokens), never the edit's styled captions
+  // ONE decision (stageCaptionModeAt) for the cutaway picture and the captions: the whole cutaway window, its fades included, is Basic
+  // P4: ONE caption decision for an owning stage: 'basic' over cutaways, 'kinetic' when the layered explainer's shared-engine kinetic captions own the words, else 'edit'
+  const stageCaptionMode = stageOwnsPictures ? stageCaptionModeAt(blueprint.subjectStage, timeSec) : 'edit';
+  const stageCutawayNow = stageCaptionMode === 'basic';
+  const stageKineticNow = stageCaptionMode === 'kinetic';
+  const captionTemplateId = stageCutawayNow ? 'basic' : style.captionTemplate || blueprint.captionDirection?.template;
   // WP4D (blueprints with `legibility.captions` only): outline-style captions off a split get the same dark band as a split, in the lower half at the caption's bottom edge.
   // WP4F: only while a caption line is on screen (the renderer's grouping and `activeLineAt`, hold included), so the band is not up through the long gaps and does not blink between words.
   // WP8G: OFF unless the blueprint explicitly opts in (`legibility.captions.backingPlate === true`); no product profile writes it, so no full-width band on talking-head footage. The split
@@ -194,7 +201,8 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
 
   // WP4K: no caption layer and no plate over the art-directed opening while it is on screen.
   // WP11A: also muted while a graphic that owns the spoken words is on screen (one text job at a time).
-  const openingShowing = openingHidesCaptions(blueprint.openingTreatment, timeSec) || captionsMutedAt(blueprint.captionMuteRanges, timeSec);
+  // P4: while the stage's kinetic captions own the words the ordinary caption track (its template, North Star tokens, karaoke) is hidden
+  const openingShowing = openingHidesCaptions(blueprint.openingTreatment, timeSec) || captionsMutedAt(blueprint.captionMuteRanges, timeSec) || stageKineticNow;
 
   const segments = resolveSegments(blueprint.keepSegments, {
     trimEnabled: style.trimEnabled,
@@ -219,14 +227,24 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
       ? kineticSplitSpeakerPosition(split.speakerHeadTopFrac, height)
       : speakerSide === 'top' ? '50% 28%' : '50% 18%';
 
+  // Layered explainer (experimental): the stage's speaker frame (push-in / reposition / split window); identity when the stage has none, so nothing changes for other blueprints
+  const speakerFrame = speakerFrameAt(activeStage?.speakerFrames, timeSec);
   // The speaker's frame-level transforms (WP26 smash zoom, impact punch-in), shared with the person-matte foreground below so the matte is transformed exactly like the footage it was cut from.
   const speakerEffects = (children: React.ReactNode) => (
-    <SmashPunch clips={blueprint.transitions} enabled={style.brollEnabled}>
-      <ImpactPunch fx={blueprint.impactFx} enabled={style.brollEnabled}>
-        {children}
-      </ImpactPunch>
-    </SmashPunch>
+    <StageSpeakerFrame state={speakerFrame}>
+      <SmashPunch clips={blueprint.transitions} enabled={style.brollEnabled}>
+        <ImpactPunch fx={blueprint.impactFx} enabled={style.brollEnabled}>
+          {children}
+        </ImpactPunch>
+      </SmashPunch>
+    </StageSpeakerFrame>
   );
+  // a speaker frame smaller than the canvas reveals a ground under it (the frame's own colour, else the edit palette's ground)
+  const speakerFrameGround = speakerFrame.progress > 0 && (speakerFrame.box.w < 0.999 || speakerFrame.box.h < 0.999) ? speakerFrame.ground ?? blueprint.editPalette?.ground ?? '#111111' : undefined;
+  // Layered explainer: the person's separation shadow while layered assets sit behind them (the recessed-plane cue, configurable on the design)
+  const stageSpanNow = activeStage ? stageSpanAt(activeStage.spans, timeSec) : undefined;
+  const layeredDepth = stageSpanNow?.design?.kind === 'layered' ? stageSpanNow.design.depth : undefined;
+  const personSeparation = layeredDepth && layeredDepth.personShadowPx > 0 ? `drop-shadow(0 0 ${layeredDepth.personShadowPx}px rgba(0,0,0,${layeredDepth.personShadowAlpha}))` : undefined;
   // WP26: a `smash zoom` transition punches the real footage (scale + a touch of blur) in sync with its edge blowout.
   const speakerAt = (objectPosition: string) => {
     const baseVideo = (
@@ -239,12 +257,18 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
         grade={combineFilters(gradeFilterAt(blueprint.gradeBeats, timeSec), stageOnNow ? stageBackdropFilterAt(activeStage, timeSec) : undefined)}
       />
     );
-    return speakerEffects(
+    const framed = speakerEffects(
       <ZoomFrame triggers={blueprint.zoomTriggers} enabled={style.zoomEnabled}>
         {/* Phase 5.23: the original footage is always drawn (it is the person whenever the stage foreground is not); the stage's behind-layer and the RVM person are composited over it. */}
         {baseVideo}
       </ZoomFrame>,
     );
+    return speakerFrameGround ? (
+      <>
+        <AbsoluteFill style={{backgroundColor: speakerFrameGround}} />
+        {framed}
+      </>
+    ) : framed;
   };
   const speaker = speakerAt(split || generatedSplit ? speakerObjectPosition : '50% 42%');
   // the SAME object-position rule as the speaker line above (keep the two identical): the person-matte foreground is cropped exactly like the footage
@@ -466,7 +490,8 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
       {subjectStageForeground ? (
         // SUBJECT STAGE: the person (RVM matte) over the stage spans, through the same keep segments + zoom as the speaker. Only for an active stage that owns the person layer (never with a kinetic one).
         speakerEffects(
-          <SubjectForegroundTrack
+          <div style={{position: 'absolute', inset: 0, filter: personSeparation}}>
+            <SubjectForegroundTrack
             foreground={subjectStageForeground}
             segments={segments}
             layoutStyle={style.layoutStyle}
@@ -474,7 +499,8 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
             zoomEnabled={style.zoomEnabled}
             objectPosition={speakerPosition}
             grade={speakerGrade}
-          />,
+          />
+          </div>,
         )
       ) : null}
 
@@ -485,6 +511,10 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
       {degradedStage ? (
         // SUBJECT STAGE, degraded render (cutout missing): matte-independent front elements only, over the original footage
         <SubjectStageFront stage={degradedStage} degraded />
+      ) : null}
+      {(activeStage ?? degradedStage)?.kineticCaptions?.length ? (
+        // P4 LAYERED EXPLAINER: the shared kinetic typography engine's captions, per region (never during a cutaway: Basic captions there)
+        <StageKineticCaptions stage={(activeStage ?? degradedStage)!} />
       ) : null}
 
       {blueprint.kinetic ? (
@@ -584,7 +614,7 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
           railClear={Boolean(legibleCaptions)}
           transcriptData={blueprint.captionWords}
           selectedTemplate={captionTemplateId as DynamicCaptionTemplateId}
-          customizationOptions={{
+          customizationOptions={stageCutawayNow ? {} : {
             // WP2C: on a legible split every template reads against the dark band below. The grape package theme paints its own pill from the primary colour, so
             // it gets the plate colour (its text then turns white by its own rule); every other theme/template takes white text and the contrast-checked highlight.
             primaryColor:
@@ -606,14 +636,14 @@ export const ShortVideo: React.FC<ShortVideoProps> = ({blueprint, style}) => {
             ...style,
             captionBottomFrac: captionLayout.bottomFrac,
           }}
-          direction={{
+          direction={stageCutawayNow ? {position: captionLayout.position, bottomFrac: captionLayout.bottomFrac, template: 'basic'} : {
             ...blueprint.captionDirection,
             position: captionLayout.position,
             bottomFrac: captionLayout.bottomFrac,
             ...(splitCaptions && legibleCaptions ? {boxColor: legibleCaptions.splitBoxColor, textColor: legibleCaptions.splitTextColor} : {}),
             ...(kineticBrollNow ? {boxColor: CAPTION_NO_BOX} : {}),
           }}
-          design={design}
+          design={stageCutawayNow ? undefined : design}
         />
       </AbsoluteFill>
       ) : null}

@@ -25,7 +25,16 @@ import {analyzeRgbSamples, isSolidFixtureUrl} from './solidStill.ts';
 
 const log = stageLogger('stage-c-user-broll');
 
+/** creator assets described by the paid vision model (one Gemini call each): unchanged */
 const MAX_USER_BROLL = 12;
+/**
+ * 2026-12-08 (layered explainer, POLISH_LAYERED_EXPLAINER_ASSETS): assets that ANSWER a request of the layered asset brief are described by that request (what was asked, for which
+ * moment, which visual use) plus the local probe (size, kind, solid check): no model call. Up to this many such assets per job (the brief asks 8-45); the paid describe cap above
+ * still applies, unchanged, to any OTHER creator asset.
+ */
+export const MAX_USER_ASSETS_KNOWN = 48;
+/** what the brief already says about an uploaded asset (the slot it answers) */
+export type KnownUserAsset = {description: string; kind?: AssetKind};
 const MAX_BYTES = 120 * 1024 * 1024;
 const IMAGE_EXT = new Set([
   '.jpg',
@@ -71,11 +80,15 @@ type GeminiResponse = {
 export async function describeUserBrollAssets(
   urls: string[],
   workspace: Workspace,
+  opts: {known?: ReadonlyMap<string, KnownUserAsset>} = {},
 ): Promise<UserBrollAsset[]> {
-  const unique = [...new Set(urls.map(u => u.trim()).filter(Boolean))].slice(
-    0,
-    MAX_USER_BROLL,
-  );
+  const all = [...new Set(urls.map(u => u.trim()).filter(Boolean))];
+  // without `known`: exactly as before (the first MAX_USER_BROLL, each described by the model). With it: every known asset (up to MAX_USER_ASSETS_KNOWN, no model call) plus at most
+  // MAX_USER_BROLL unknown ones (model), in upload order, so ids stay positional
+  let unknownLeft = MAX_USER_BROLL, knownLeft = MAX_USER_ASSETS_KNOWN;
+  const unique = opts.known
+    ? all.filter(url => (opts.known!.has(url) ? knownLeft-- > 0 : unknownLeft-- > 0))
+    : all.slice(0, MAX_USER_BROLL);
   if (unique.length === 0) {
     return [];
   }
@@ -85,7 +98,7 @@ export async function describeUserBrollAssets(
     const url = unique[i]!;
     const id = `ub_${i + 1}`;
     try {
-      const asset = await describeOne(url, id, workspace);
+      const asset = await describeOne(url, id, workspace, opts.known?.get(url));
       if (asset) {
         out.push(asset);
       }
@@ -100,6 +113,7 @@ async function describeOne(
   url: string,
   id: string,
   workspace: Workspace,
+  known?: KnownUserAsset,
 ): Promise<UserBrollAsset | null> {
   const ext = extensionOf(url);
   const isImage = IMAGE_EXT.has(ext);
@@ -180,12 +194,15 @@ async function describeOne(
     if (solidLike) log.warn({id, url}, 'user still is solid / near-solid color; it will not be placed full-frame');
   }
 
-  const insight = await describeFrames(frameA, isImage ? frameA : frameB, {
-    durationSec,
-    isImage,
-    width,
-    height,
-  });
+  // a known asset (it answers a brief request) is described by that request: no model call
+  const insight = known
+    ? {description: known.description, kind: known.kind, regions: [] as AssetRegion[]}
+    : await describeFrames(frameA, isImage ? frameA : frameB, {
+        durationSec,
+        isImage,
+        width,
+        height,
+      });
   const kind = insight.kind || inferKind(isImage, width, height, durationSec, insight.description);
   return {
     id,

@@ -272,7 +272,8 @@ export type SourceCardDesign = {
   requires: ElementRequires;
 };
 export type RestrainedDesign = {kind: 'restrained'; reason: string};
-export type SpanDesign = SetDesign | SourceCardDesign | RestrainedDesign;
+/** P1 layered explainer (experimental, offline P1 script only): see ./layeredComposition.ts */
+export type SpanDesign = SetDesign | SourceCardDesign | RestrainedDesign | import('./layeredComposition.ts').LayeredDesign;
 
 const KICKER_BAND = TYPE_SCALE.kicker * 2.6;
 const nearSubject = (r: Rect, box: Rect) => Math.hypot(r.x + r.w / 2 - (box.x + box.w / 2), r.y + r.h / 2 - box.y);
@@ -461,7 +462,7 @@ export function designSubjectStage(input: {
 // ------------------------------------------------------------------------------------------------ cutaways (Subject Stage owns full-screen B-roll)
 /** `keyword` = the B-roll's own search term / tags; `validated` = an explicit request already validated by the editorial contract (stageDirection.ts: asset tags spoken in its evidence) */
 export type CutawayCandidate = {start: number; end: number; assetUrl: string; mediaKind: 'video' | 'image'; credit?: string; keyword?: string; validated?: boolean};
-export type StageCutaway = {start: number; end: number; assetUrl: string; mediaKind: 'video' | 'image'; enter: 'hard_cut' | 'dip'; exit: 'hard_cut' | 'dip'; credit?: string};
+export type StageCutaway = {start: number; end: number; assetUrl: string; mediaKind: 'video' | 'image'; enter: 'hard_cut' | 'dip' | 'fade'; exit: 'hard_cut' | 'dip' | 'fade'; credit?: string};
 export const CUTAWAY_RULES = {minSec: 1, maxSec: 3.5, edgeSec: 0.3, minGapSec: 6, evidenceSlackSec: 1.5} as const;
 const stemTok = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').replace(/(ies)$/, 'y').replace(/s$/, '');
 /** Phase 5.25: the candidate's own keyword must be SPOKEN within its window (+-1.5 s): the tokens it shares with the speech, or [] (not relevant). */

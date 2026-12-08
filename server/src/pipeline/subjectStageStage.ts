@@ -55,6 +55,8 @@ export type SubjectStageGateInput = {
   rvmConfigured: boolean;
   /** env.RVM_DEVICE as configured (auto | cuda | mps | cpu | unset) */
   rvmDevice: string | undefined;
+  /** 2026-12-08: the matte runs on the configured REMOTE GPU worker (media/remoteRvm.ts RVM_REMOTE_URL + TOKEN), not this host: the whole-run budget is the GPU one whatever RVM_DEVICE says (this CPU host never claims CUDA). */
+  rvmRemote?: boolean;
   /** the backdrop is chroma-keyable (detectSpeakerCutout) */
   keyable: boolean;
   /** the client handed a transparent talking-head asset (`subjectCutoutUrl`) */
@@ -100,7 +102,8 @@ export function decideSubjectStageGate(input: SubjectStageGateInput): SubjectSta
   }
   for (const lane of SUBJECT_STAGE_DISABLED_UNDER) if (input.skillFlags[lane]) return skip(`skill_${lane}` as SubjectStageSkipReason);
   if (!(input.durationSec >= SUBJECT_STAGE_PLANNER.minVideoSec)) return skip('too_short');
-  const rvmAllowed = input.rvmConfigured && input.durationSec <= SUBJECT_STAGE_MATTE.maxVideoSec && (isFullRvmDevice(input.rvmDevice) || input.durationSec <= SUBJECT_STAGE_MATTE.cpuMaxVideoSec);
+  // the 120 s hard ceiling applies to every device; the 45 s CPU limit only when neither a local GPU device nor the remote GPU worker does the matte
+  const rvmAllowed = input.rvmConfigured && input.durationSec <= SUBJECT_STAGE_MATTE.maxVideoSec && (isFullRvmDevice(input.rvmDevice) || Boolean(input.rvmRemote) || input.durationSec <= SUBJECT_STAGE_MATTE.cpuMaxVideoSec);
   if (input.providedCutout) return {state: 'candidate', rvmAllowed: false, route: 'provided', warning: null};
   if (input.keyable) return {state: 'candidate', rvmAllowed, route: 'chroma', warning: null};
   if (!input.rvmConfigured) return skip('no_matte_backend');

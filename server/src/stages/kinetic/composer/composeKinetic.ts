@@ -30,10 +30,16 @@ import {zonesFor} from './kit.ts';
 import {measureVariety, motionGate, motionStats, type MotionStats, type VarietyMetrics} from './metrics.ts';
 import {planPunchIns, type ComposerZoom} from './stagecraft.ts';
 import {verifyComposed} from './verify.ts';
+import {containMotion, type ContainOptions} from './contain.ts';
 import {applyPalette, oneFace, plateDarkLuminance, readableVoice, voiceFromIdentity} from './voice.ts';
 import type {Beat, Built, ComposeCtx, CompositionName, EditDirection, Slot} from './types.ts';
 
 export type ComposerInput = {
+  /**
+   * P5 composition-aware layout constraints (OPTIONAL; absent = the engine behaves exactly as before, byte-identical spec). `contain`: every VISIBLE word, in its entry, rest and exit,
+   * stays inside the permitted area (spec px; default the whole canvas; time-varying `areas` for a moving window) minus `marginPx`, by shortening the travel (contain.ts).
+   */
+  layout?: {contain?: ContainOptions};
   captionWords: ReadonlyArray<{text: string; start: number; end: number}>;
   fps: number;
   width: number;
@@ -406,6 +412,16 @@ export async function composeKinetic(input: ComposerInput): Promise<ComposerResu
       spec = assemble();
       violations = verifyComposed(spec, scene, [shot]);
       notes.push('dropped_after_repair');
+    }
+    // P5 (optional): motion containment inside the permitted area; kept only when the contained edit still verifies (it only shortens travel toward verified resting poses)
+    if (input.layout?.contain && violations.length === 0) {
+      const c = containMotion(spec, input.layout.contain);
+      if (c.spec !== spec) {
+        const v2 = verifyComposed(c.spec, scene, [shot]);
+        if (v2.length === 0) { spec = c.spec; notes.push(`contain:adjusted=${c.report.adjusted.length},shifted=${c.report.shifted.length}`); }
+        else notes.push(`contain:reverted:${v2.slice(0, 2).map(v => `${v.rule}@${v.eventId}`).join(',')}`);
+      }
+      if (c.report.unfit.length) notes.push(`contain:unfit:${c.report.unfit.map(u => `${u.id}+${u.overPx}px`).join(',').slice(0, 120)}`);
     }
     // P3 motion gate: an edit with enough designed beats must visibly move (entries, exits, sides, angles); a failing edit is re-planned with another seed, and fails closed (the V2
     // engine runs) only when no seed gets there

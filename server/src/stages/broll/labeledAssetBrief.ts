@@ -38,6 +38,13 @@ export type LabeledAssetSlot = {
   motionIntent?: string;
   /** 2026-11-26: the AI B-roll opportunity this ask came from (stages/broll/brollOpportunities.ts); absent on keyword asks. */
   opportunityId?: string;
+  /** 2026-12-07 layered explainer (stages/subjectStage/layeredAssetRequests.ts): how the edit will show it, the full ask, its category, and the honesty fields:
+   *  evidence = must be the creator's real item (never fabricated); fallback = what may stand in if skipped ('none' = the moment is edited without it). Absent on other briefs. */
+  visualUse?: 'behind_speaker' | 'split_screen' | 'full_frame_broll' | 'device_frame' | 'chat_panel' | 'logo_card';
+  ask?: string;
+  category?: string;
+  evidence?: boolean;
+  fallback?: 'none' | 'licensed_stock' | 'illustrative_graphic';
 };
 
 export type LabeledAssetBrief = {
@@ -79,7 +86,7 @@ const PERSONISH =
   /\b(?:elon\s+musk|steve\s+jobs|mark\s+zuckerberg|jeff\s+bezos|[A-Z][a-z]+\s+[A-Z][a-z]+)\b/g;
 
 /** Collect brand labels from a spoken window (known brands + capitalised names). */
-function brandLabelsIn(spoken: string): string[] {
+export function brandLabelsIn(spoken: string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
   const push = (raw: string) => {

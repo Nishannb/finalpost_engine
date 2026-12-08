@@ -87,6 +87,13 @@ describe('gate matrix (pure)', () => {
     expect(g({rvmDevice: 'cpu', durationSec: 45})).toMatchObject({route: 'rvm', rvmAllowed: true});
     expect(g({rvmDevice: ' MPS '})).toMatchObject({route: 'rvm'});
   });
+  it('2026-12-08 remote GPU matte (Modal): a CPU host with RVM_REMOTE_* set may matte up to the 120 s ceiling, never beyond', () => {
+    expect(g({rvmDevice: 'auto', rvmRemote: true, durationSec: 90})).toMatchObject({route: 'rvm', rvmAllowed: true});
+    expect(g({rvmDevice: undefined, rvmRemote: true, durationSec: 120})).toMatchObject({route: 'rvm', rvmAllowed: true});
+    expect(g({rvmDevice: 'auto', rvmRemote: true, durationSec: 121})).toMatchObject({state: 'skipped', reason: 'too_long'});
+    expect(g({rvmDevice: 'auto', rvmRemote: false, durationSec: 46})).toMatchObject({state: 'skipped', reason: 'cpu_over_45s'});
+    expect(g({rvmConfigured: false, rvmRemote: true, durationSec: 30})).toMatchObject({state: 'skipped', reason: 'no_matte_backend'});
+  });
   it('the device rule', () => {
     for (const d of ['mps', 'cuda', ' MPS ', 'CUDA']) expect(isFullRvmDevice(d)).toBe(true);
     for (const d of ['cpu', 'auto', '', undefined, 'tpu', 'cuda:0']) expect(isFullRvmDevice(d)).toBe(false);

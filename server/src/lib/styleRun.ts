@@ -49,7 +49,7 @@ const STYLED_PINS = {
   anidoodle: false,
 } as const satisfies Partial<EffectiveFlags>;
 
-function styledFlags(style: EditStyleId, env: EffectiveFlagsEnv, release = false): {profile: ProductEditProfile; flags: EffectiveFlags} {
+function styledFlags(style: EditStyleId, env: EffectiveFlagsEnv, release = false, layered = false): {profile: ProductEditProfile; flags: EffectiveFlags} {
   switch (style) {
     case 'basic_captions':
       // The basic-captions path (analysisRunner + analyzeVideo) forces legacy, captions only, withNoGemini; the flags are irrelevant but pinned for clarity.
@@ -86,6 +86,8 @@ function styledFlags(style: EditStyleId, env: EffectiveFlagsEnv, release = false
         flags: {
           ...effectiveFlagsFromEnv(env, 'polish'), ...EDIT_STYLES[style].pins, ...STYLED_PINS,
           subjectStage: true, kineticEngine: false, kineticLed: false, motionGraphics: false, libraryOnlyGraphics: true, motionTemplates: false, explainerSkill: false, textualMg: false,
+          // 2026-12-08: a Layered Explainer job (lib/kineticRouting.ts) turns the layered asset requests on for ITSELF; the env flag stays the default for every other job
+          ...(layered ? {layeredExplainerAssets: true} : {}),
         },
       };
   }
@@ -105,6 +107,8 @@ export function resolveStyleRun(input: {
   envGeminiMaxRequests: number;
   /** V1_KINETIC_RELEASE: see config/env.ts. Absent / false = the behaviour of every earlier phase. */
   release?: boolean;
+  /** 2026-12-08: a Layered Explainer job (subject_stage only; lib/kineticRouting.ts). Joins the key as `:lx`; absent = the key and flags exactly as before. */
+  layeredExplainer?: boolean;
 }): StyleRun {
   const def = EDIT_STYLES[input.style];
   if (!input.engineFlags) {
@@ -124,7 +128,8 @@ export function resolveStyleRun(input: {
     };
   }
   const release = Boolean(input.release);
-  const {profile, flags} = styledFlags(input.style, input.env, release);
+  const layered = Boolean(input.layeredExplainer) && input.style === 'subject_stage';
+  const {profile, flags} = styledFlags(input.style, input.env, release, layered);
   return {
     style: input.style,
     engineFlags: true,
@@ -134,7 +139,7 @@ export function resolveStyleRun(input: {
     geminiMaxRequests: styleGeminiCap(input.style, input.envGeminiMaxRequests),
     geminiPlan: profile === 'polish' ? STYLED_POLISH_BUDGET_PLAN : CUTS_BUDGET_PLAN,
     // Kinetic engine v2 changes the produced blueprint, so it must not share a cache key with the template path; with the flag off the key is exactly what it was.
-    styleKey: `style:${input.style}:${STYLE_FLAGS_VERSION}${input.style === 'kinetic_typography' && flags.kineticEngine ? `:engine${flags.kineticEngineThreeD ? '3d' : ''}${flags.kineticEngineAdaptive ? 'a' : ''}${flags.kineticEngineMotion ? 'm' : ''}${flags.kineticEngineMatte ? 'r' : ''}${flags.matchCutShutter ? 's' : ''}${flags.kineticComposer ? 'c' : ''}${flags.kineticComposer && flags.kineticAiPalette ? 'p' : ''}${flags.brollOpportunitiesAi ? 'b' : ''}` : ''}`,
+    styleKey: `style:${input.style}:${STYLE_FLAGS_VERSION}${input.style === 'kinetic_typography' && flags.kineticEngine ? `:engine${flags.kineticEngineThreeD ? '3d' : ''}${flags.kineticEngineAdaptive ? 'a' : ''}${flags.kineticEngineMotion ? 'm' : ''}${flags.kineticEngineMatte ? 'r' : ''}${flags.matchCutShutter ? 's' : ''}${flags.kineticComposer ? 'c' : ''}${flags.kineticComposer && flags.kineticAiPalette ? 'p' : ''}${flags.brollOpportunitiesAi ? 'b' : ''}` : ''}${layered ? ':lx' : ''}`,
     plannedReasons: [],
     pipeline: def.pipeline ?? 'none',
   };

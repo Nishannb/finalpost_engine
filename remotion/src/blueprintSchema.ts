@@ -747,14 +747,53 @@ const subjectStageSourceCardDesignSchema = z.object({
   placementBasis: z.enum(['matte_grid', 'speaker_box']).optional(),
   requires: z.record(z.string(), z.boolean()).optional(),
 });
-const subjectStageDesignSchema = z.discriminatedUnion('kind', [subjectStageSetDesignSchema, subjectStageSourceCardDesignSchema, z.object({kind: z.literal('restrained'), reason: z.string()})]);
+/**
+ * P1 layered explainer (2026-12-07, experimental; produced only by the offline P1 script): several assets staged BEHIND the person at measured rects, each an existing motion
+ * template rendered at its native design size, cropped to its content and scaled into the rect, with its own cue-timed enter / exit. Absent everywhere else = no change.
+ */
+const subjectStageLayeredElementSchema = z.object({
+  id: z.string(),
+  /** the existing motion-template component the element renders */
+  template: z.enum(['photo_ken_burns', 'photo_stack_reveal', 'device_frame', 'chat_bubbles']),
+  /** output seconds: visible in [start, end) */
+  start: z.number().min(0),
+  end: z.number().min(0),
+  /** where the element sits (composition fractions) */
+  rect: stageRectSchema,
+  /** the template's native design size (px) and the crop of it (design px) shown in `rect` */
+  design: z.object({w: z.number().positive(), h: z.number().positive()}),
+  crop: z.object({x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive()}),
+  /** container motion on top of the template's own */
+  enter: z.enum(['slide_left', 'slide_right', 'rise', 'scale_in', 'fade']).default('fade'),
+  exit: z.enum(['fade', 'slide_left', 'slide_right', 'sink']).default('fade'),
+  tiltDeg: z.number().min(-8).max(8).default(0),
+  cornerPx: z.number().min(0).max(80).default(0),
+  shadow: z.boolean().default(true),
+  /** template props (image URLs as staticFile:/https, chat messages, device kind) */
+  props: z.record(z.string(), z.unknown()).default({}),
+  /** annotations drawn over the element (rect fractions of the ELEMENT): a ring or a cross appearing at `at` (output seconds) */
+  marks: z.array(z.object({kind: z.enum(['ring', 'cross']), at: z.number().min(0), x: z.number(), y: z.number(), size: z.number().positive(), color: z.string().default('#FF3B30'), followsDeviceScroll: z.boolean().default(false)})).default([]),
+  /** seconds the template's own clock runs BEFORE the element appears (hides a template's blank lead-in; the element still appears exactly at `start`) */
+  leadSec: z.number().min(0).max(2).default(0),
+});
+/** the recessed-plane treatment of the behind assets (subtle: the assets stay readable) and the person's separation shadow while they sit in front of them */
+// 2026-12-07 P3: assets default 0.97 (P2 used 0.92: readable but slightly translucent; the reference's panels are opaque). Saved blueprints keep their own value.
+const subjectStageLayeredDepthSchema = z.object({assetOpacity: z.number().min(0.5).max(1).default(0.97), personShadowPx: z.number().min(0).max(80).default(28), personShadowAlpha: z.number().min(0).max(1).default(0.32)});
+const subjectStageLayeredDesignSchema = z.object({
+  kind: z.literal('layered'),
+  layer: z.literal('behind'),
+  dependsOnMatte: z.literal(true),
+  elements: z.array(subjectStageLayeredElementSchema).min(1).max(6),
+  depth: subjectStageLayeredDepthSchema.default({assetOpacity: 0.97, personShadowPx: 28, personShadowAlpha: 0.32}),
+});
+const subjectStageDesignSchema = z.discriminatedUnion('kind', [subjectStageSetDesignSchema, subjectStageSourceCardDesignSchema, subjectStageLayeredDesignSchema, z.object({kind: z.literal('restrained'), reason: z.string()})]);
 const subjectStageLookSchema = z.object({
   tone: z.enum(['light', 'dark']),
   ground: z.string(), groundEdge: z.string(), ink: z.string(), inkSoft: z.string(), accent: z.string(), paper: z.string(), paperInk: z.string(),
   fonts: z.object({display: z.enum(['anton', 'archivoBlack']), serif: z.literal('playfair'), text: z.literal('inter')}),
 });
 const subjectStageCutawaySchema = z
-  .object({start: z.number().min(0), end: z.number().min(0), assetUrl: z.string(), mediaKind: z.enum(['video', 'image']), enter: z.enum(['hard_cut', 'dip']), exit: z.enum(['hard_cut', 'dip']), credit: z.string().optional()})
+  .object({start: z.number().min(0), end: z.number().min(0), assetUrl: z.string(), mediaKind: z.enum(['video', 'image']), enter: z.enum(['hard_cut', 'dip', 'fade']), exit: z.enum(['hard_cut', 'dip', 'fade']), credit: z.string().optional()})
   .refine(c => c.end > c.start, {message: 'subjectStage cutaway must end after it starts'});
 export const subjectStageSpanSchema = z
   .object({
@@ -802,6 +841,21 @@ export const subjectStageSchema = z.object({
   matteMissing: z.boolean().optional(),
   /** Phase 5.25: where the matte is present and continuous (output seconds); absent = the whole stage spans */
   matteIntervals: z.array(z.object({start: z.number().min(0), end: z.number().min(0)})).optional(),
+  /**
+   * Layered explainer (experimental): the speaker's frame moves with the edit — a push-in, a reposition, or a split-screen window. Each entry eases from the full frame into its
+   * state over `transitionSec` and back out at its end. `box` = the window the speaker shows in (composition fractions); `scale` = the footage scale; (`fx`, `fy`) = the footage
+   * point kept at the window centre. Applied identically to the footage and the person cutout. Absent = the full frame, exactly as before.
+   */
+  /** Layered explainer: a constant level for the original room behind the person (stageMotion.stageRoomFilter); the person is never dimmed. Absent = untouched room. */
+  room: z.object({brightness: z.number().min(0.5).max(1).default(1), saturate: z.number().min(0.5).max(1.5).default(1)}).optional(),
+  speakerFrames: z.array(z.object({start: z.number().min(0), end: z.number().min(0), box: stageRectSchema, scale: z.number().min(0.3).max(2.5), fx: z.number().min(0).max(1), fy: z.number().min(0).max(1), radius: z.number().min(0).max(120).default(0), transitionSec: z.number().min(0.2).max(2).default(0.7), ground: z.string().optional()})).optional(),
+  /**
+   * Layered explainer (P4, experimental): the edit's captions from the SHARED kinetic typography engine (the Stage 1 Composer, server stages/kinetic/composer), one solve per caption
+   * region: the full frame (talking head), the band below the behind-speaker assets, the split-screen speaker window. Region = composition px; each spec is drawn by kinetic/KineticTrack
+   * inside its region during its windows. With regions, the ordinary caption track shows ONLY over cutaways (Basic). Absent = exactly as before.
+   */
+  kineticCaptions: z.array(z.object({id: z.string(), mode: z.enum(['full', 'behind', 'split']), region: z.object({x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive()}),
+    windows: z.array(z.object({start: z.number().min(0), end: z.number().min(0)})), spec: renderSpecSchema})).optional(),
 });
 
 export const timelineBlueprintSchema = z.object({

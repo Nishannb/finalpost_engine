@@ -173,8 +173,12 @@ export const StageCutaway: React.FC<{cutaway: SubjectStageCutaway; t: number; lo
   const dipOut = cutaway.exit === 'dip' ? interpolate(t, [dur - 0.15, dur], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}) : 0;
   const scale = interpolate(t, [0, Math.max(0.1, dur)], [1.0, 1.06], {extrapolateRight: 'clamp'});
   const still = cutaway.mediaKind === 'image' || isStillMediaSrc(src);
+  // Layered explainer: 'fade' = a 0.3 s cross-fade with the edit underneath (no black frame); hard_cut / dip unchanged
+  const fadeIn = cutaway.enter === 'fade' ? interpolate(t, [0, 0.3], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}) : 1;
+  const fadeOut = cutaway.exit === 'fade' ? interpolate(t, [dur - 0.3, dur], [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}) : 1;
+  const faded = cutaway.enter === 'fade' || cutaway.exit === 'fade';
   return (
-    <AbsoluteFill style={{overflow: 'hidden', backgroundColor: '#000'}}>
+    <AbsoluteFill style={{overflow: 'hidden', backgroundColor: faded ? undefined : '#000', opacity: Math.min(fadeIn, fadeOut)}}>
       <AbsoluteFill style={{transform: `scale(${scale})`}}>
         {still ? <Img src={src} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : <OffthreadVideo src={src} muted style={{width: '100%', height: '100%', objectFit: 'cover'}} />}
       </AbsoluteFill>

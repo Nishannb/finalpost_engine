@@ -12,6 +12,7 @@ import {fontFamily} from '../../motion/fonts';
 import {ZoomFrame} from '../ZoomFrame';
 import {StageAsset, stageAssetContentHeightPx} from './StageAsset';
 import {EditorialSet, SourceCard} from './EditorialTreatments';
+import {LayeredComposition} from './LayeredComposition';
 import {
   S2_PLACEMENT_DEFAULT,
   STAGE_BEHIND_OPACITY,
@@ -44,6 +45,8 @@ const BehindSpan: React.FC<{span: SubjectStageSpan; localSec: number; width: num
     const total = Math.round(stageSec * fps);
     if (span.design.kind === 'set' && span.design.mode === 'set') return <EditorialSet design={span.design} look={stage.look} subject={stage.subject} frame={frame} total={total} />;
     if (span.design.kind === 'source_card' && span.design.layer === 'behind') return <SourceCard design={span.design} look={stage.look} t={span.start + localSec} frame={frame} total={total} />;
+    // P1 layered explainer: several existing templates staged behind the person (elements carry absolute output times)
+    if (span.design.kind === 'layered') return <LayeredComposition design={span.design} width={width} height={height} />;
     return null;
   }
   const baseOpacity = span.opacity ?? STAGE_BEHIND_OPACITY[span.stage];

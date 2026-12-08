@@ -19,6 +19,8 @@ export type PhotoKenBurnsProps = {
   accent?: string;
   ground?: string;
   durationInFrames?: number;
+  /** 2026-12-08 (layered explainer): false = no accent bar, so a creator's whole screenshot can show uncropped. Default true (every existing use unchanged). */
+  accentBar?: boolean;
 };
 
 export const KEN_BURNS_BASE_SEC = 3.2;
@@ -27,7 +29,7 @@ export const KEN_BURNS_BASE_SEC = 3.2;
  * CLIP_44 PHOTO KEN BURNS (WP54 / zoom): ONE still pushed in on a slow moveInOut curve toward a focus point, with a gentle drift; a thin accent bar draws at the bottom edge of the safe area. It is a full-screen template beat — not a third still
  * system (ImageRun keeps its own motionSpeed); it is only planned when a still already exists. Silent, owns the frame.
  */
-export const PhotoKenBurns: React.FC<PhotoKenBurnsProps> = ({width, height, imageSrc, focus, zoomTo = 1.14, accent, ground, durationInFrames}) => {
+export const PhotoKenBurns: React.FC<PhotoKenBurnsProps> = ({width, height, imageSrc, focus, zoomTo = 1.14, accent, ground, durationInFrames, accentBar = true}) => {
   const {t, durSec} = useTemplateClock(KEN_BURNS_BASE_SEC, durationInFrames);
   const bg = hexOr(ground) ?? '#0B0B0B';
   const hot = hexOr(accent) ?? '#BFFF00';
@@ -40,7 +42,7 @@ export const PhotoKenBurns: React.FC<PhotoKenBurnsProps> = ({width, height, imag
       <div style={{position: 'absolute', inset: 0, transform: `scale(${z}) translate(${(0.5 - fx) * (z - 1) * 12}%, ${(0.5 - fy) * (z - 1) * 12}%)`, transformOrigin: `${fx * 100}% ${fy * 100}%`, opacity: 1 - exit}}>
         {imageSrc ? <Img src={imageSrc} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : <div style={{width: '100%', height: '100%', backgroundColor: '#3A3F4A'}} />}
       </div>
-      <div style={{position: 'absolute', left: width * 0.08, top: height * 0.74, width: width * 0.2 * eased(MOVE_IN_OUT, t, 0.4, 0.6) * (1 - exit), height: Math.max(4, height * 0.004), backgroundColor: hot}} />
+      {accentBar ? <div style={{position: 'absolute', left: width * 0.08, top: height * 0.74, width: width * 0.2 * eased(MOVE_IN_OUT, t, 0.4, 0.6) * (1 - exit), height: Math.max(4, height * 0.004), backgroundColor: hot}} /> : null}
     </div>
   );
 };

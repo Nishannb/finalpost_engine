@@ -50,6 +50,8 @@ export type EffectiveFlags = {
   /** Match Cut camera-shutter treatment + synchronized shutter sound (POLISH_KINETIC_MATCHCUT_SHUTTER). */
   matchCutShutter: boolean;
   subjectStage: boolean;
+  /** Layered explainer asset requests (POLISH_LAYERED_EXPLAINER_ASSETS, default off): a Subject Stage job asks the creator for a large, transcript-grounded asset collection (stages/subjectStage/layeredAssetRequests.ts) */
+  layeredExplainerAssets: boolean;
   /** Skill A tools (classic talking-head polish). */
   voCutGrammar: boolean;
   bareCaptions: boolean;
@@ -98,6 +100,7 @@ export type EffectiveFlagsEnv = {
   POLISH_BROLL_OPPORTUNITIES_AI?: boolean;
   POLISH_KINETIC_MATCHCUT_SHUTTER: boolean;
   POLISH_SUBJECT_STAGE: boolean;
+  POLISH_LAYERED_EXPLAINER_ASSETS?: boolean;
   POLISH_VO_CUT_GRAMMAR: boolean;
   POLISH_BARE_CAPTIONS: boolean;
   POLISH_ACCUMULATE_CAPTIONS: boolean;
@@ -146,6 +149,7 @@ export function effectiveFlagsFromEnv(env: EffectiveFlagsEnv, profile: ProductEd
     brollOpportunitiesAi: Boolean(env.POLISH_BROLL_OPPORTUNITIES_AI),
     matchCutShutter: Boolean(env.POLISH_KINETIC_MATCHCUT_SHUTTER),
     subjectStage: Boolean(env.POLISH_SUBJECT_STAGE),
+    layeredExplainerAssets: Boolean(env.POLISH_LAYERED_EXPLAINER_ASSETS),
     voCutGrammar: Boolean(env.POLISH_VO_CUT_GRAMMAR),
     bareCaptions: Boolean(env.POLISH_BARE_CAPTIONS),
     accumulateCaptions: Boolean(env.POLISH_ACCUMULATE_CAPTIONS),

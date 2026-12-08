@@ -60,12 +60,16 @@ export const analyzeRequestSchema = z.object({
    * Optional creator-supplied B-roll URLs (already on R2 / HTTPS).
    * Director studies them and places matching clips into the edit.
    */
-  userBrollUrls: z.array(httpUrl).max(12).optional().default([]),
+  // 2026-12-08: 60 (was 12) = the 12 assets the paid model may describe + the 48 that answer a layered asset request (described by the request, no model call). The app sends its
+  // gallery B-roll (<= 12) PLUS every uploaded answer (<= 45), so a lower cap would reject the whole analysis. Cost stays bounded in describeUserBrollAssets, not here; any other
+  // extra url is ignored exactly as before.
+  userBrollUrls: z.array(httpUrl).max(60).optional().default([]),
   /**
    * Slot id → upload / skip map from the labeled-asset UI (WP15).
    * Applied onto `blueprint.assetBrief` after describe; URLs also join userBrollUrls.
    */
-  labeledAssetBindings: z.array(labeledAssetBindingSchema).max(24).optional().default([]),
+  // 2026-12-07: 48 (was 24): a layered explainer brief asks up to 45 uploads and the app answers every slot (uploaded or skipped)
+  labeledAssetBindings: z.array(labeledAssetBindingSchema).max(48).optional().default([]),
   /** WP55: the creator's / business's brand name. Shown only by type_logo_reveal (brand data, never invented). Optional. */
   brandName: z.string().trim().min(1).max(60).optional(),
   /** Learned caption look from the creator's profile reference video. */
@@ -87,7 +91,7 @@ export const analyzeRequestSchema = z.object({
 });
 
 export const bindLabeledAssetsRequestSchema = z.object({
-  bindings: z.array(labeledAssetBindingSchema).min(1).max(24),
+  bindings: z.array(labeledAssetBindingSchema).min(1).max(48),
 });
 
 export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;

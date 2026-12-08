@@ -18,6 +18,8 @@ export type ProductDeviceFrameProps = {
   accent?: string;
   ground?: string;
   durationInFrames?: number;
+  /** P1 layered explainer (opt-in): no page ground and no accent bar, so the device floats in a staged composition. Absent = exactly as before. */
+  transparentGround?: boolean;
 };
 
 export const DEVICE_FRAME_BASE_SEC = 3.4;
@@ -26,7 +28,7 @@ export const DEVICE_FRAME_BASE_SEC = 3.4;
  * CLIP_41 PRODUCT DEVICE FRAME (WP54 / cutaway, gated): browser or phone chrome around a PROVIDED screenshot. The device rises in (hero band, ease-out), the screenshot scrolls a small amount inside the frame (moveInOut), exit is ease-in
  * and shorter. No fake UI, no invented address text — only traffic-light dots / a notch. Silent, owns the frame.
  */
-export const ProductDeviceFrame: React.FC<ProductDeviceFrameProps> = ({width, height, imageSrc, device = 'browser', accent, ground, durationInFrames}) => {
+export const ProductDeviceFrame: React.FC<ProductDeviceFrameProps> = ({width, height, imageSrc, device = 'browser', accent, ground, durationInFrames, transparentGround}) => {
   const {t, durSec} = useTemplateClock(DEVICE_FRAME_BASE_SEC, durationInFrames);
   const bg = hexOr(ground) ?? '#0E1116';
   const hot = hexOr(accent) ?? '#BFFF00';
@@ -39,7 +41,7 @@ export const ProductDeviceFrame: React.FC<ProductDeviceFrameProps> = ({width, he
   const chrome = phone ? frameW * 0.035 : frameH * 0.075;
   const shell = mixHex(bg, '#FFFFFF', 0.12);
   return (
-    <div style={{position: 'absolute', inset: 0, overflow: 'hidden', backgroundColor: bg, fontFamily: fontFamily('inter')}}>
+    <div style={{position: 'absolute', inset: 0, overflow: 'hidden', backgroundColor: transparentGround ? 'transparent' : bg, fontFamily: fontFamily('inter')}}>
       <div style={{position: 'absolute', left: (width - frameW) / 2, top: height * 0.38 - frameH / 2 + (1 - enter) * height * 0.14 + exit * height * 0.1, width: frameW, height: frameH, opacity: enter * (1 - exit), borderRadius: phone ? frameW * 0.1 : frameW * 0.02, backgroundColor: shell, overflow: 'hidden', border: `${Math.max(2, frameW * 0.004)}px solid ${mixHex(bg, '#FFFFFF', 0.28)}`}}>
         {phone ? (
           <div style={{position: 'absolute', left: '50%', top: chrome * 0.7, width: frameW * 0.22, height: chrome * 0.9, transform: 'translateX(-50%)', borderRadius: chrome, backgroundColor: '#000'}} />
@@ -54,7 +56,7 @@ export const ProductDeviceFrame: React.FC<ProductDeviceFrameProps> = ({width, he
           {imageSrc ? <Img src={imageSrc} style={{position: 'absolute', left: 0, top: 0, width: '100%', height: 'auto', minHeight: '100%', objectFit: 'cover', objectPosition: 'top', transform: `translateY(${-scroll * 6}%)`}} /> : <div style={{position: 'absolute', inset: 0, backgroundColor: mixHex('#FFFFFF', hot, 0.2)}} />}
         </div>
       </div>
-      <div style={{position: 'absolute', left: width * 0.08, top: height * 0.38 + frameH / 2 + height * 0.035, width: width * 0.18 * enter * (1 - exit), height: Math.max(4, height * 0.004), backgroundColor: hot}} />
+      {transparentGround ? null : <div style={{position: 'absolute', left: width * 0.08, top: height * 0.38 + frameH / 2 + height * 0.035, width: width * 0.18 * enter * (1 - exit), height: Math.max(4, height * 0.004), backgroundColor: hot}} />}
     </div>
   );
 };

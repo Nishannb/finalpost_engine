@@ -1362,6 +1362,8 @@ export type CaptionsEditJob = {
   degradedReasons?: string[];
   /** With `style`: non-degrading notes from the analysis (e.g. `matte_unavailable:no_matte`: front-only Kinetic, which counts as honoured). */
   styleNotes?: string[];
+  /** 2026-12-08: `kinetic_typography` only (lib/kineticRouting.ts): the internal pipeline the job runs (kinetic_typography_old | layered_explainer) and any fallback. Absent = created before the routing release: kinetic_typography_old. */
+  pipelineRoute?: import('../lib/kineticRouting.ts').PipelineRoute;
   /** Teleprompter script for retake detection (teleprompter_clean). */
   scriptText?: string;
   /** What the app says the video is (server lib/footageKind.ts): 'camera' | 'screen_recording' | 'unknown'; absent = 'unknown'. Only 'camera' may enter Kinetic V2. */

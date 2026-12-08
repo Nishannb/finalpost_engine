@@ -246,10 +246,25 @@ export const warmWashGradient = (): string => `linear-gradient(to bottom, ${STAG
 
 // ------------------------------------------------------------------------------------------------ span model helpers (structural types: the blueprint types satisfy them)
 /** Phase 5.24: the parts of a designed treatment (stageDesign.ts) the compositing rules read. */
-export type StageDesignLike = {kind: 'set' | 'source_card' | 'restrained'; mode?: 'set' | 'graded'; room?: 'replaced' | 'graded'; layer?: 'behind' | 'front'; dependsOnMatte?: boolean};
+export type StageDesignLike = {kind: 'set' | 'source_card' | 'restrained' | 'layered'; mode?: 'set' | 'graded'; room?: 'replaced' | 'graded'; layer?: 'behind' | 'front'; dependsOnMatte?: boolean};
 export type StageSpanLike = {start: number; end: number; stage: StageId; design?: StageDesignLike};
 export type StageCutawayLike = {start: number; end: number; assetUrl: string};
-export type StageLike = {matteUrl: string; bg?: {blurPx?: number; dimPct?: number}; spans: readonly StageSpanLike[]; matteMissing?: boolean; cutaways?: readonly StageCutawayLike[]; matteIntervals?: ReadonlyArray<{start: number; end: number}>};
+export type StageLike = {matteUrl: string; bg?: {blurPx?: number; dimPct?: number}; spans: readonly StageSpanLike[]; matteMissing?: boolean; cutaways?: readonly StageCutawayLike[]; matteIntervals?: ReadonlyArray<{start: number; end: number}>; room?: StageRoomLike; kineticCaptions?: readonly StageKineticRegionLike[]};
+/** Layered explainer (P4): one caption region of the SHARED kinetic typography engine (a Stage 1 Composer spec solved for this region; drawn by kinetic/KineticTrack). Region = composition px. */
+export type StageKineticRegionLike = {id?: string; mode?: 'full' | 'behind' | 'split'; region: {x: number; y: number; w: number; h: number}; windows: ReadonlyArray<{start: number; end: number}>};
+/**
+ * Layered explainer (experimental): a CONSTANT level for the original room behind the person (applied to the footage only while the person cutout is drawn over it, so the person
+ * is never dimmed). The reference separates its speaker by light: its room sits below the face (~0.85x the face luminance) for the whole video, never pumping on with the assets.
+ * Absent / identity = no room treatment and no change to when the cutout is drawn.
+ */
+export type StageRoomLike = {brightness?: number; saturate?: number};
+export function stageRoomFilter(stage: Pick<StageLike, 'room'> | undefined): string | undefined {
+  const b = stage?.room?.brightness ?? 1, s = stage?.room?.saturate ?? 1;
+  if (!(Number.isFinite(b) && Number.isFinite(s)) || (Math.abs(b - 1) < 1e-6 && Math.abs(s - 1) < 1e-6)) return undefined;
+  return [Math.abs(b - 1) >= 1e-6 ? `brightness(${b})` : '', Math.abs(s - 1) >= 1e-6 ? `saturate(${s})` : ''].filter(Boolean).join(' ');
+}
+/** With a room level the whole run needs the person over the (treated) room: one span to the end of any video. */
+export const ROOM_FOREGROUND_SPAN = {start: 0, end: 1e7} as const;
 
 /** The span on screen at `t` (half-open [start, end)). */
 export function stageSpanAt<T extends StageSpanLike>(spans: readonly T[] | undefined, t: number): T | undefined {
@@ -260,8 +275,9 @@ export function stageSpanAt<T extends StageSpanLike>(spans: readonly T[] | undef
 export function stageBackdropFilterAt(stage: StageLike | undefined, t: number): string | undefined {
   if (!stage) return undefined;
   const span = stageSpanAt(stage.spans, t);
-  if (span?.design) return designRoomFilter(span.design, stage.bg);
-  return span && STAGE_ROOM_BLUR[span.stage] ? backdropFilterCss(stage.bg) : undefined;
+  const own = span?.design ? designRoomFilter(span.design, stage.bg) : span && STAGE_ROOM_BLUR[span.stage] ? backdropFilterCss(stage.bg) : undefined;
+  // the layered explainer's constant room level comes first, then any span's own room treatment
+  return combineFilters(stageRoomFilter(stage), own);
 }
 
 /** Phase 5.24: the room grade a DESIGNED span asks for (applied to the original footage under the person; never blur). A replaced room needs none (the set ground covers it). */
@@ -269,6 +285,8 @@ export const GRADED_ROOM_FILTER = 'brightness(0.86) saturate(0.8)';
 export function designRoomFilter(design: StageDesignLike, bg?: {blurPx?: number; dimPct?: number}): string | undefined {
   if (design.kind === 'set') return design.room === 'graded' ? GRADED_ROOM_FILTER : undefined;
   if (design.kind === 'source_card') return design.layer === 'behind' ? backdropFilterCss(bg) : undefined;
+  // P1 layered explainer: the room keeps its own look (the assets sit in it, as in the reference); no dim
+  if (design.kind === 'layered') return undefined;
   return undefined;
 }
 
@@ -326,7 +344,8 @@ export function stageCompositing(stage: StageLike | undefined): StageCompositing
   if (valid.length === 0) return {active: false, reason: 'no_spans'};
   // Phase 5.26: only spans that NEED the person layer claim it. A designed span that draws nothing (restrained / an omission) or only a front card leaves the ORIGINAL footage untouched
   // (no cutout composited over it, so no matte halo where nothing was designed). Phase 3 (undesigned) spans keep their behaviour: every valid span claims it.
-  const fg = foregroundFromStage({...stage, matteUrl: raw, spans: valid.filter(spanNeedsForeground)});
+  // a room level needs the person over the treated room for the whole run (else the room would pump on and off with the spans, or the person would be dimmed with it)
+  const fg = foregroundFromStage({...stage, matteUrl: raw, spans: stageRoomFilter(stage) ? [...valid.filter(spanNeedsForeground), {...ROOM_FOREGROUND_SPAN, stage: 'S2' as never}] : valid.filter(spanNeedsForeground)});
   if (!fg) return {active: true};
   // Phase 5.25: with measured matte intervals, the person layer (and everything that needs it) is drawn only where the matte is present and continuous
   if (stage.matteIntervals) {
@@ -383,7 +402,7 @@ export function stageFrameState(stage: (StageLike & {spans: readonly Interruptio
   const c = stageCompositing(stage);
   const on = stageForegroundAt(c, t);
   const span = on ? stageSpanAt(stage?.spans, t) : undefined;
-  return {baseFootage: true, behindLayer: on, personForeground: on, roomDim: Boolean(on && span && STAGE_ROOM_BLUR[span.stage]), interruption: Boolean(c.active && validInterruption(stageSpanAt(stage?.spans, t)))};
+  return {baseFootage: true, behindLayer: on, personForeground: on, roomDim: Boolean(on && (stageRoomFilter(stage) || (span && STAGE_ROOM_BLUR[span.stage]))), interruption: Boolean(c.active && validInterruption(stageSpanAt(stage?.spans, t)))};
 }
 
 // ------------------------------------------------------------------------------------------------ Phase 5.24: designed treatments, cutaways, degraded render
@@ -398,6 +417,7 @@ export function spanNeedsForeground(span: StageSpanLike): boolean {
   if (!d) return true;
   if (d.kind === 'set') return true;
   if (d.kind === 'source_card') return d.layer === 'behind';
+  if (d.kind === 'layered') return true;
   return false;
 }
 /** Whether a span draws anything UNDER the person (only allowed while her foreground is drawn over it). */
@@ -406,6 +426,7 @@ export function spanDrawsBehind(span: StageSpanLike): boolean {
   if (!d) return span.stage !== 'S5';
   if (d.kind === 'set') return d.mode === 'set';
   if (d.kind === 'source_card') return d.layer === 'behind';
+  if (d.kind === 'layered') return true;
   return false;
 }
 /** Whether a span draws a FRONT designed element (a chapter tab, a front card). Front designs never cover the face (stageDesign.ts places them below the face keep-out). */
@@ -447,4 +468,65 @@ export function stageFrameLayers(stage: (StageLike & {spans: readonly (StageSpan
     cutaway: Boolean(live && stageCutawayAt(stage, t)),
     degraded: Boolean(c.degraded),
   };
+}
+
+// ------------------------------------------------------------------------------------------------ Layered explainer: the speaker frame (push-in / reposition / split window)
+export type SpeakerFrameLike = {start: number; end: number; box: {x: number; y: number; w: number; h: number}; scale: number; fx: number; fy: number; radius?: number; transitionSec?: number; ground?: string};
+export type SpeakerFrameState = {box: {x: number; y: number; w: number; h: number}; scale: number; fx: number; fy: number; radius: number; progress: number; ground?: string};
+export const SPEAKER_FRAME_IDENTITY: SpeakerFrameState = {box: {x: 0, y: 0, w: 1, h: 1}, scale: 1, fx: 0.5, fy: 0.5, radius: 0, progress: 0};
+const easeInOutCubic = (u: number): number => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+/**
+ * The speaker frame at `t` (seconds): the full frame outside every entry; inside one, an eased blend from the full frame into the entry's state over `transitionSec` from its start, held,
+ * then eased back over `transitionSec` before its end. Entries never overlap (the first one covering `t` wins). Pure.
+ */
+export function speakerFrameAt(frames: readonly SpeakerFrameLike[] | undefined, t: number): SpeakerFrameState {
+  const f = (frames ?? []).find(x => Number.isFinite(x.start) && Number.isFinite(x.end) && x.end > x.start && t >= x.start && t < x.end);
+  if (!f) return SPEAKER_FRAME_IDENTITY;
+  const tr = Math.min(Math.max(0.2, f.transitionSec ?? 0.7), (f.end - f.start) / 2);
+  const u = Math.min(1, (t - f.start) / tr, (f.end - t) / tr);
+  const p = easeInOutCubic(Math.max(0, Math.min(1, u)));
+  const I = SPEAKER_FRAME_IDENTITY;
+  return {
+    box: {x: lerp(I.box.x, f.box.x, p), y: lerp(I.box.y, f.box.y, p), w: lerp(I.box.w, f.box.w, p), h: lerp(I.box.h, f.box.h, p)},
+    scale: lerp(1, f.scale, p), fx: lerp(0.5, f.fx, p), fy: lerp(0.5, f.fy, p), radius: lerp(0, f.radius ?? 0, p), progress: p, ...(f.ground ? {ground: f.ground} : {}),
+  };
+}
+/**
+ * The footage offset inside the window (window px): the focus point goes to the window centre, CLAMPED so the scaled footage always covers the window (no empty band at an
+ * edge: a push-in with fy 0.4 used to leave a black strip at the top). Footage narrower / shorter than the window is centred. Pure.
+ */
+export function speakerFrameOffset(s: SpeakerFrameState, W: number, H: number): {tx: number; ty: number} {
+  const bw = s.box.w * W, bh = s.box.h * H, sw = W * s.scale, sh = H * s.scale;
+  const fit = (want: number, win: number, size: number) => (size >= win ? Math.min(0, Math.max(win - size, want)) : (win - size) / 2);
+  return {tx: fit(bw / 2 - s.fx * sw, bw, sw), ty: fit(bh / 2 - s.fy * sh, bh, sh)};
+}
+/** Where a footage point (composition px) lands under a speaker frame state; and whether it is inside the frame window (clipped otherwise). Pure. */
+export function speakerFramePoint(s: SpeakerFrameState, x: number, y: number, W: number, H: number): {x: number; y: number; inside: boolean} {
+  const bx = s.box.x * W, by = s.box.y * H, bw = s.box.w * W, bh = s.box.h * H;
+  const {tx, ty} = speakerFrameOffset(s, W, H);
+  const nx = bx + tx + x * s.scale, ny = by + ty + y * s.scale;
+  return {x: nx, y: ny, inside: nx >= bx && nx <= bx + bw && ny >= by && ny <= by + bh};
+}
+
+// ------------------------------------------------------------------------------------------------ Layered explainer: the caption mode (B-roll = Basic captions)
+/**
+ * The caption treatment the stage asks for at `t`: 'basic' for every instant one of its full-frame cutaways is on screen (its whole window, fade-in and fade-out included: the
+ * cutaway is drawn exactly where stageCutawayAt finds it, which is this same test), else 'edit' (the edit's own captions). ONE decision for the picture and the captions, so no frame
+ * can show the B-roll with the talking-head caption style or the reverse. Pure.
+ */
+export type StageCaptionMode = 'basic' | 'kinetic' | 'edit';
+/**
+ * P4: with kinetic caption regions (layered explainer), every instant a region covers (outside a cutaway) is 'kinetic': the shared kinetic typography engine draws the words and the
+ * ordinary caption track is hidden (no North Star / karaoke / boxed captions). Inside a cutaway, or where no region covers the time, it is 'basic'. No regions = 'edit' (P3, unchanged).
+ */
+export function stageCaptionModeAt(stage: StageLike | undefined, t: number): StageCaptionMode {
+  if (stageCutawayAt(stage, t)) return 'basic';
+  if (!stage?.kineticCaptions?.length) return 'edit';
+  // a time no region covers (its solve failed: layeredKineticCaptions basicFallbackWords) gets Basic captions, never the edit's styled track
+  return stage.kineticCaptions.some(r => r.windows.some(w => t >= w.start && t < w.end)) ? 'kinetic' : 'basic';
+}
+/** P4: the kinetic caption region drawing at `t` (its windows contain t and no cutaway is on screen); undefined in a cutaway / outside every window. Pure. */
+export function stageKineticRegionAt<R extends StageKineticRegionLike>(stage: (Omit<StageLike, 'kineticCaptions'> & {kineticCaptions?: readonly R[]}) | undefined, t: number): R | undefined {
+  if (!stage?.kineticCaptions?.length || stageCutawayAt(stage as StageLike, t)) return undefined;
+  return stage.kineticCaptions.find(r => r.windows.some(w => t >= w.start && t < w.end));
 }

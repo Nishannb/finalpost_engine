@@ -78,6 +78,8 @@ import {
   type LabeledAssetBinding,
 } from '../stages/broll/labeledAssetBrief.ts';
 import type {LabeledAssetSlot} from '../stages/broll/labeledAssetBrief.ts';
+import {knownLayeredUploads, layeredExplainerAssetBrief} from '../stages/subjectStage/layeredAssetRequests.ts';
+import {composeLayeredExplainerStage, coverBoxToComposition, stageOwnedWindows} from '../stages/subjectStage/layeredExplainerStage.ts';
 import {BROLL_DETECTOR_LABEL, detectBrollOpportunities, type BrollOpportunity} from '../stages/broll/brollOpportunities.ts';
 import {mergeSpans, subtractSpans, useEachUserAssetOnce} from '../stages/broll/userAssetOnce.ts';
 import {geminiDirectorCall, type DirectorCall} from '../stages/kinetic/director.ts';
@@ -98,6 +100,7 @@ import {runCraftTemplateStage} from '../stages/broll/craftTemplateStage.ts';
 import {brandNameFor, isSocialSlot} from '../stages/broll/kineticAssets.ts';
 import {heroBeatsOutsideCoverage, resolveKineticSubject, type KineticForeground} from '../stages/broll/kineticSubject.ts';
 import {extractSubjectMatte, subjectMatteConfigured} from '../media/personMatte.ts';
+import {remoteRvmConfigured} from '../media/remoteRvm.ts';
 import {probeMeanAlpha} from '../media/alphaProbe.ts';
 import {collectMatteNeeds, obtainPersonMatte, reconcileDirectorElements} from './personMatteStage.ts';
 import {applySubjectStageExclusions, kineticInputsUnderStage, runSubjectStage, subjectStageDirectorRequested, subjectStageDrawnWindows, subjectStagePictureOwnership, subjectStageTextOwnership} from './subjectStageStage.ts';
@@ -974,9 +977,16 @@ async function analyzeVideoUnguarded(
       timings.layout = 0;
       warnings.push(...broll.warnings);
     } else {
+      // 2026-12-08 (POLISH_LAYERED_EXPLAINER_ASSETS, default off): uploads that answer a layered asset request are described by that request + the local probe, with NO model
+      // call, so the creator can supply many (stages/subjectStage/layeredAssetRequests.ts knownLayeredUploads). Every other asset: the paid describe, capped at 12, as before.
+      const layeredKnown = polishPath && flags.layeredExplainerAssets && pipelineOwns(editingPipeline, 'subject_stage')
+        ? knownLayeredUploads(input.labeledAssetBindings ?? [], input.priorAssetBrief)
+        : undefined;
+      if (layeredKnown?.size) warnings.push(`user_assets:described_by_request:${layeredKnown.size}`);
       const userBrollAssets = await describeUserBrollAssets(
         input.userBrollUrls ?? [],
         workspace,
+        layeredKnown?.size ? {known: layeredKnown} : {},
       );
       if (mvpLike) {
         userAssetIdByUrl = userBrollIdByUrl(userBrollAssets);
@@ -1629,6 +1639,7 @@ async function analyzeVideoUnguarded(
         durationSec: timeline.outputDurationSec,
         rvmConfigured: subjectMatteConfigured(),
         rvmDevice: env.RVM_DEVICE,
+        rvmRemote: remoteRvmConfigured(),
         keyable: speakerKeyable,
         providedCutout: Boolean(providedCutoutUrl),
         captionWords,
@@ -2008,7 +2019,15 @@ async function analyzeVideoUnguarded(
         }
       }
     }
-    let assetBrief = polishPath
+    // 2026-12-07 (experimental, POLISH_LAYERED_EXPLAINER_ASSETS default off): a Subject Stage job asks for a LARGE, transcript-grounded asset collection before the composition is
+    // planned (stages/subjectStage/layeredAssetRequests.ts). Same brief, same app upload / skip screen, same bindings; only the slots differ. No model call.
+    const layeredAsks = polishPath && flags.layeredExplainerAssets && pipelineOwns(editingPipeline, 'subject_stage')
+      ? layeredExplainerAssetBrief({words: captionWords, outputDurationSec: timeline.outputDurationSec, ...(input.priorAssetBrief ? {prior: input.priorAssetBrief} : {})})
+      : undefined;
+    if (layeredAsks) warnings.push(`asset_brief:layered_explainer:${layeredAsks.plan.totalAssets}:target_${layeredAsks.plan.target.min}-${layeredAsks.plan.target.max}`);
+    let assetBrief = layeredAsks
+      ? layeredAsks.brief
+      : polishPath
       ? buildLabeledAssetBrief({
           words: captionWords,
           outputDurationSec: timeline.outputDurationSec,
@@ -3046,6 +3065,33 @@ async function analyzeVideoUnguarded(
       broll.frameInsets?.splice(0, broll.frameInsets.length, ...pictures.frameInsets); // Phase 5.27C: insets clear of every drawn window are kept
       warnings.push(...pictures.warnings);
     }
+    // 2026-12-08 P4 (experimental, POLISH_LAYERED_EXPLAINER_ASSETS default off): the creator's answers to the layered requests are placed on THIS stage by purpose, and its captions come
+    // from the shared kinetic typography engine per region (Basic over full-frame B-roll). Captions are muted only where the stage's own compositions draw the words. No model call.
+    // the stage payload itself is never reassigned here (Phase 5.23 ownership invariant): the layered result is a separate value that replaces it at assembly
+    let layeredMute: MuteRange[] | undefined;
+    let layeredStage: SubjectStageBlueprint | undefined;
+    // 2026-12-08 owner decision: also with no upload (every request skipped, or the first pass before the gate): the shared-engine captions still apply, full-frame
+    if (subjectStagePayload && layeredAsks) {
+      try {
+        const assetById = new Map([...(userAssetIdByUrl ?? new Map<string, string>())].map(([url, id]) => [id, {url, mediaKind: mediaKindOfUrl(url), ...(userAssetSize.get(url) ?? {})}] as const));
+        const grid = await sampleStillGrid(occupancyStill, 16).catch(() => null);
+        const identity = resolveKineticIdentity(input.captionPreset, warnings);
+        const layered = await composeLayeredExplainerStage({
+          payload: subjectStagePayload, cutaways: stageCutaways, brief: assetBrief as never, assetById: assetById as never, captionWords,
+          durationSec: timeline.outputDurationSec, fps: outputFps, width: OUTPUT_WIDTH, height: OUTPUT_HEIGHT,
+          speakerBox: coverBoxToComposition(occupancy.speaker, {w: originalProbe.width, h: originalProbe.height}, {w: OUTPUT_WIDTH, h: OUTPUT_HEIGHT}, FULLSCREEN_OBJECT_POSITION),
+          ...(identity ? {identity: identity as never} : {}), ...(grid ? {plate: {...plateFromRgb(grid), grid}} : {}), zoomTriggers, director: null,
+        });
+        warnings.push(...layered.warnings);
+        if (layered.applied) {
+          layeredStage = layered.payload;
+          stageCutaways = layered.cutaways as typeof stageCutaways;
+          layeredMute = mergeMuteRanges(stageOwnedWindows(layered.payload.spans).map(w => ({startSec: w.start, endSec: w.end})));
+        }
+      } catch (error) {
+        warnings.push(`layered_explainer:failed:${error instanceof Error ? error.message.slice(0, 120) : 'unknown'}`); // the stage ships as it was built (no layered additions)
+      }
+    }
     const blueprint: TimelineBlueprint = {
       schemaVersion: visualDirectorV2 || northStar ? 2 : 1,
       blueprintId: `bp_${randomUUID().replace(/-/g, '').slice(0, 20)}`,
@@ -3089,6 +3135,7 @@ async function analyzeVideoUnguarded(
       semanticEmphasis: broll.semanticEmphasis ?? [],
       ...(motion ? {generatedGraphics: motion.generatedGraphics} : {}),
       ...(muteRanges.length > 0 ? {captionMuteRanges: muteRanges} : {}),
+      ...(layeredMute ? {captionMuteRanges: layeredMute} : {}), // P4 layered explainer: muted only under the stage's own text compositions (replaces the whole-stage mute)
       ...(gradeBeats.length > 0 ? {gradeBeats} : {}),
       ...(impactFx && !impactFxIsEmpty(impactFx.fx) ? {impactFx: impactFx.fx} : {}),
       ...(explainerMount ? {explainerLayoutTrack: explainerMount.layoutTrack, explainerClaimBeats: explainerMount.claimBeats} : {}),
@@ -3118,6 +3165,8 @@ async function analyzeVideoUnguarded(
       ...(subjectStagePayload ? {subjectStage: subjectStagePayload} : {}),
       // Phase 5.24: the full-screen cutaways the Subject Stage adopted into its own plan (subjectStagePictureOwnership)
       ...(subjectStagePayload && stageCutaways.length > 0 ? {subjectStage: {...subjectStagePayload, cutaways: stageCutaways}} : {}),
+      // P4 layered explainer (flag off = absent): the stage with the placed uploads, the room level and the shared-engine caption regions
+      ...(layeredStage ? {subjectStage: {...layeredStage, ...(stageCutaways.length > 0 ? {cutaways: stageCutaways} : {})}} : {}),
       captionDirection: broll.caption,
       ...(legibility ? {legibility} : {}),
       ...(mvpLike && broll.evidence ? {evidence: broll.evidence} : {}),
