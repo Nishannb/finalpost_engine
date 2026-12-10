@@ -26,8 +26,9 @@ describe('analyzeVideo trim stage', () => {
     expect(analyze.indexOf('if (skipSilenceTrim) {')).toBeLessThan(analyze.indexOf('} else {\n      const silence = autoTrimSilence('));
   });
   it('the gate is the mvp profile on a full-edits run, or an explicit teleprompter-clean request; no script text is required', () => {
-    expect(analyze).toContain("if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {");
-    const block = analyze.slice(analyze.indexOf("if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {"), analyze.indexOf('if (silence.skipped && retakeDropped < 1'));
+    // recording-cleanup policy (2026-12-10): cuts / polish take the cleanup branch first; this legacy retake trim keeps the mvp / teleprompter gate
+    expect(analyze).toContain("} else if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean) {");
+    const block = analyze.slice(analyze.indexOf("} else if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean) {"), analyze.indexOf('if (silence.skipped && retakeDropped < 1'));
     expect(block).not.toContain('scriptText');
   });
   it('the exclusions are merged into the existing list, the warning names the count, and a trim that found only retakes is not discarded as "silence skipped"', () => {
@@ -37,7 +38,7 @@ describe('analyzeVideo trim stage', () => {
     expect(analyze).toContain('if (silence.skipped && retakeDropped < 1 && transcriptRetakeDropped < 1 && coughCuts.length < 1) {');
   });
   it('the combined-removal guard, the script path and the expressive delivery-shaping gate are untouched', () => {
-    expect(analyze).toContain('const maxRemoval = 0.55;');
+    expect(analyze).toContain('const removalCap = 0.55;');
     expect(analyze).toContain("if (teleprompterClean && (input.scriptText || '').trim()) {");
     expect(analyze).toContain('delivery_shaping_skipped');
   });

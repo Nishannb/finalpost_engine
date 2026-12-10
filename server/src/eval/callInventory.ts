@@ -67,8 +67,8 @@ export const CALL_INVENTORY: CallSite[] = [
   },
   {
     id: 'cuts_ai_keep_plan', file: 'stages/filters/cutsAiKeepPlan.ts', provider: 'gemini', modelBacked: true,
-    trigger: 'editProfile=cuts or polish with CUTS_AI_KEEP_PLAN on (default) and GEMINI_API_KEY set: one text-only call per analyze job. No audio, no video, no visual model.', flags: ['CUTS_AI_KEEP_PLAN', 'cuts or polish profile', 'GEMINI_API_KEY'],
-    logicalCalls: '1 per run', maxHttpAttemptsPerLogicalCall: 2, attemptsBasis: 'requestJson retries:1, no model-fallback loop',
+    trigger: 'RETIRED from the pipeline: analyzeVideo no longer calls it (the cuts / polish path cleans the recording deterministically: stages/filters/cleanupRetakes.ts). The module stays for offline scripts only. Was: editProfile=cuts or polish with CUTS_AI_KEEP_PLAN on and GEMINI_API_KEY set, one text-only call per analyze job.', flags: ['none (retired; CUTS_AI_KEEP_PLAN is not read)'],
+    logicalCalls: '0 per run (retired)', maxHttpAttemptsPerLogicalCall: 2, attemptsBasis: 'requestJson retries:1, no model-fallback loop',
     extraRequestPaths: 'none (the helper catches every failure and returns no plan)', fallback: 'Deterministic transcript-retake path (WP7G) and a cuts_ai_keep_plan_skipped:<reason> warning.',
     consumes: 'numbered transcript segments with source seconds', produces: 'keep ranges (source seconds) that become trim exclusions after guards', countability: 'counted_by_code_reading',
   },

@@ -453,7 +453,8 @@ const schema = z.object({
   CUTS_DENOISE_ENABLED: bool(true),
   /** WP7G: write a replayable JSON dump of the cuts decisions (words, exclusions, counts, caption texts) under remotion/out/cuts-debug. Always on for the `cuts` profile; this forces it for other profiles. */
   CUTS_DEBUG: bool(false),
-  /** WP7I: on the `cuts` profile, ONE text-model call (stages/filters/cutsAiKeepPlan.ts) decides which transcript ranges stay. Falls back to the deterministic retake path on any failure. Needs GEMINI_API_KEY; counts toward GEMINI_EDIT_MAX_REQUESTS. No visual model is involved. */
+  /** RETIRED (no longer read by the pipeline): the WP7I AI keep-plan (stages/filters/cutsAiKeepPlan.ts) summarized the recording, so the cuts / polish path now cleans it deterministically
+   * (stages/filters/cleanupRetakes.ts + autoTrim strictCleanup). Kept so an existing .env still parses. */
   CUTS_AI_KEEP_PLAN: bool(true),
   /** WP7A: afftdn noise reduction in dB (clamped 4..30). Gentle by default: a strong value makes speech sound watery. */
   CUTS_DENOISE_NR_DB: num(12),

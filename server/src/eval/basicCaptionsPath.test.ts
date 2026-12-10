@@ -92,7 +92,8 @@ describe('B: the free path is gated in the analysis code (source pins)', () => {
 
   it('legacy means no speech cuts, so the keep-plan, denoise and retake branches are never entered', () => {
     expect(analyze).toContain("const speechCutsOn = input.editProfile === 'cuts' || input.editProfile === 'polish';");
-    expect(analyze).toContain('if (speechCutsOn && env.CUTS_AI_KEEP_PLAN && env.GEMINI_API_KEY) {');
+    // recording-cleanup policy (2026-12-10): the speech-cuts retake branch is the deterministic cleanup; legacy never enters it
+    expect(analyze).toContain('if (speechCutsOn) {\n        const cleanup = cleanupRetakeExclusions(');
     expect(analyze).toContain('if (speechCutsOn && env.CUTS_DENOISE_ENABLED) {');
     // Captions-only + not teleprompter clean + not speech cuts = the silence trim is skipped.
     expect(analyze).toContain('(captionsOnly && !teleprompterClean && !speechCutsOn) ||');

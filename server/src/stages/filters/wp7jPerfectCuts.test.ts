@@ -138,8 +138,9 @@ describe('prompt pins (WP7J)', () => {
     expect(parseKeepPlan('{"keep":[{"start":1,"end":2}]}')).toEqual({keep: [{start: 1, end: 2}]});
     expect(parseKeepPlan('{"ideas":["a","b"],"keep":[{"start":1,"end":2}]}')).toEqual({ideas: ['a', 'b'], keep: [{start: 1, end: 2}]});
   });
-  it('analyzeVideo reports the post-scrub counts', () => {
+  it('RETIRED (recording-cleanup policy, 2026-12-10): the post-scrub no longer runs in analyzeVideo; the cleanup counts are reported instead', () => {
     const analyze = readFileSync(resolve(HERE, '..', '..', 'pipeline', 'analyzeVideo.ts'), 'utf8');
-    expect(analyze).toContain('cuts_ai_keep_plan_post_scrub:yeah=');
+    expect(analyze).not.toContain('cuts_ai_keep_plan_post_scrub:yeah=');
+    expect(analyze).toContain('cleanup_retakes_dropped:restart=');
   });
 });

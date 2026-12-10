@@ -206,8 +206,8 @@ describe('prompt', () => {
 });
 
 describe('source pins', () => {
-  it('analyzeVideo warns with stuck and restart counts', () => {
+  it('RETIRED (recording-cleanup policy, 2026-12-10): the dupe / stuck-word scrub no longer runs in analyzeVideo (a held word never drops a sentence)', () => {
     const source = readFileSync(resolve(HERE, '../../pipeline/analyzeVideo.ts'), 'utf8');
-    expect(source).toContain('dupe=${applied.scrub.dupe},stuck=${applied.scrub.stuck},restart=${applied.scrub.restart}');
+    expect(source).not.toContain('applied.scrub');
   });
 });

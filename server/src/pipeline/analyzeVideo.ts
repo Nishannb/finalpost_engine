@@ -161,9 +161,9 @@ import {detectSpeakerCutout, type SpeakerCutout} from '../stages/layout/speakerC
 import {composeBeautifulLayout} from '../stages/layout/slotCompositor.ts';
 import {normalizeLutId} from '../stages/color/luts.ts';
 import {autoTrimSilence, keepSegmentsFor} from '../stages/filters/autoTrim.ts';
-import {applyAiKeepPlan, requestAiKeepPlan} from '../stages/filters/cutsAiKeepPlan.ts';
 import {writeCutsDebugDump} from '../lib/cutsDebugDump.ts';
 import {transcriptRetakeExclusions, wordsOutsideRanges} from '../stages/filters/transcriptRetakeTrim.ts';
+import {cleanupRetakeExclusions} from '../stages/filters/cleanupRetakes.ts';
 import {
   mergeTimeRanges,
   nonSpeechExclusions,
@@ -196,10 +196,8 @@ import {summarizeEditOutcomes} from '../lib/cutawayOutcomes.ts';
 const log = stageLogger('pipeline');
 
 /** Source ceiling: 5 minutes at bitrates phones produce, with headroom. */
-/** WP7G: cuts profile only, the largest share the transcript retake pass may remove (the module default is 0.3; the analyze merge still caps the total at 0.55). */
+/** cuts / polish only: the largest share the cleanup retake pass may remove (the analyze merge still caps the total at 0.55). */
 const CUTS_RETAKE_MAX_REMOVAL = 0.5;
-/** WP7I: timeline-level removal cap when the AI keep-plan was applied (speech removal is capped at 0.55 inside the plan; the rest is silence). */
-const CUTS_AI_MAX_TIMELINE_REMOVAL = 0.85;
 const MAX_SOURCE_BYTES = 400 * 1024 * 1024;
 
 export type AnalyzeInput = {
@@ -618,8 +616,6 @@ async function analyzeVideoUnguarded(
       (captionsOnly && !teleprompterClean && !speechCutsOn) ||
       (Boolean(recipe && recipe.trimSilence === false) && !teleprompterClean && !speechCutsOn);
 
-    let cutsAiDebug: NonNullable<Parameters<typeof writeCutsDebugDump>[0]['aiKeepPlan']> | undefined;
-    let cutsAiApplied = false;
     let cutsDebugCounts = {droppedTakes: 0, restarts: 0, echoes: 0};
     let trim: {
       keepSegments: Array<{
@@ -665,7 +661,8 @@ async function analyzeVideoUnguarded(
         paddingSec: env.SILENCE_PADDING_SEC,
         sourceDurationSec: activeDurationSec,
         removeFillers: true,
-        aggressiveBackchannel: speechCutsOn, // WP7G: cuts profile cuts glued mid-phrase yeah / yep / yup too
+        // cuts / polish (AI Clean Cut, Kinetic, Layered): recording cleanup. Hesitation sounds only (never yeah / ok / ah), and pauses are shortened to a natural length, never removed.
+        strictCleanup: speechCutsOn,
         ...(vad ? {speechRegions: vad.speechRegions, pausePolicy: vad.pausePolicy} : {}),
       });
       const exclusions: TimeRange[] = [...silence.trimExclusions];
@@ -694,39 +691,27 @@ async function analyzeVideoUnguarded(
       // WP6A: near-duplicate takes found from the transcript alone (no script needed). Gate: the mvp profile on a full-edits (not captions-only) run, or an explicit teleprompter-clean
       // request. Legacy full-edits runs and lean captions-only runs are unchanged. It judges only the speech the script path has not already cut.
       let transcriptRetakeDropped = 0;
-      // WP7I (cuts profile only): ONE text-model call picks the speech that stays. On any failure or guard trip the deterministic retake path below runs as before.
-      if (speechCutsOn && env.CUTS_AI_KEEP_PLAN && env.GEMINI_API_KEY) {
-        const requested = await requestAiKeepPlan({words: activeWords, sourceDurationSec: activeDurationSec});
-        const applied = requested.plan
-          ? applyAiKeepPlan({words: activeWords, plan: requested.plan, sourceDurationSec: activeDurationSec})
-          : ({ok: false, reason: requested.reason ?? 'model_failed'} as const);
-        cutsAiDebug = {
-          model: requested.model,
-          applied: applied.ok,
-          ...(applied.ok ? {} : {skipped: applied.reason}),
-          raw: requested.raw,
-          normalizedKeep: applied.ok ? applied.keepRanges : [],
-          exclusions: applied.ok ? applied.exclusions : [],
-        };
-        if (applied.ok) {
-          exclusions.push(...applied.exclusions);
-          cutsAiApplied = true;
-          transcriptRetakeDropped = applied.totalWords - applied.keptWords;
-          warnings.push(`cuts_ai_keep_plan_applied:${applied.keptWords}/${applied.totalWords}`);
-          if (applied.scrub.yeah + applied.scrub.stutter + applied.scrub.dupe + applied.scrub.stuck + applied.scrub.restart > 0) {
-            warnings.push(`cuts_ai_keep_plan_post_scrub:yeah=${applied.scrub.yeah},stutter=${applied.scrub.stutter},dupe=${applied.scrub.dupe},stuck=${applied.scrub.stuck},restart=${applied.scrub.restart}`);
-          }
-        } else {
-          warnings.push(`cuts_ai_keep_plan_skipped:${applied.reason}`);
+      // cuts / polish (AI Clean Cut, Kinetic Typography, Layered Explainer): RECORDING CLEANUP, never summarization. The WP7I AI keep-plan (stages/filters/cutsAiKeepPlan.ts) chose the
+      // speech that stays and cut everything else, so it is retired from this path: no model decides which sentences remain. Failed attempts are found deterministically
+      // (stages/filters/cleanupRetakes.ts: an immediate word-for-word restart only); everything without that evidence is kept. CUTS_AI_KEEP_PLAN is no longer read.
+      if (speechCutsOn) {
+        const cleanup = cleanupRetakeExclusions(wordsOutsideRanges(activeWords, scriptCuts), {
+          sourceDurationSec: activeDurationSec,
+          paddingSec: env.SILENCE_PADDING_SEC,
+          maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL,
+        });
+        cutsDebugCounts = {droppedTakes: cleanup.droppedTakes, restarts: cleanup.restarts, echoes: 0};
+        exclusions.push(...cleanup.trimExclusions);
+        transcriptRetakeDropped = cleanup.droppedTakes;
+        if (cleanup.droppedTakes > 0) {
+          warnings.push(`cleanup_retakes_dropped:restart=${cleanup.restarts},abandoned=${cleanup.abandoned},stutter=${cleanup.stutters}`);
+        } else if (cleanup.skipped === 'would_remove_too_much') {
+          warnings.push(`cleanup_retakes_skipped:${cleanup.skipped}`);
         }
-      }
-      if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {
+      } else if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean) {
         const transcriptRetakes = transcriptRetakeExclusions(wordsOutsideRanges(activeWords, scriptCuts), {
           sourceDurationSec: activeDurationSec,
           paddingSec: env.SILENCE_PADDING_SEC,
-          // WP7G (cuts profile only): a messy one-take must not be under-cut by the 0.3 default; the analyze merge below still refuses to remove more than 55%.
-          ...(speechCutsOn ? {maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL, wholeVideo: true} : {}),
-          ...(cutsAiApplied ? {skip: true} : {}), // WP7I: the AI keep-plan already decided what stays
         });
         cutsDebugCounts = {droppedTakes: transcriptRetakes.droppedTakes, restarts: transcriptRetakes.restarts, echoes: transcriptRetakes.echoes ?? 0};
         exclusions.push(...transcriptRetakes.trimExclusions);
@@ -753,10 +738,8 @@ async function analyzeVideoUnguarded(
           0,
         );
         const keptSec = activeDurationSec - removedSec;
-        // WP7I: an applied AI keep-plan already passed its own speech-removal guard (55% of spoken time); dead air it also cuts must not trip the timeline cap, so that cap is looser then.
-        const maxRemoval = 0.55;
-        const removalCap = cutsAiApplied ? CUTS_AI_MAX_TIMELINE_REMOVAL : maxRemoval;
-        const minKeepFrac = cutsAiApplied ? 0.2 : 0.4;
+        const removalCap = 0.55;
+        const minKeepFrac = 0.4;
         const minKeepSec = 2.5;
         if (
           activeDurationSec > 0 &&
@@ -3306,7 +3289,6 @@ async function analyzeVideoUnguarded(
         ...cutsDebugCounts,
         captionWords,
         warnings,
-        ...(cutsAiDebug ? {aiKeepPlan: cutsAiDebug} : {}),
       });
       if (dumped) log.info({cutsDebugDump: dumped}, 'cuts debug dump written');
     }

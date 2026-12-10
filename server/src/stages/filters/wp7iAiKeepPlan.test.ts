@@ -171,15 +171,14 @@ describe('requestAiKeepPlan (fetch stubbed, nothing leaves the process)', () => 
 
 describe('wiring pins', () => {
   const analyze = readFileSync(resolve(HERE, '..', '..', 'pipeline', 'analyzeVideo.ts'), 'utf8');
-  it('analyzeVideo calls the keep-plan module on the cuts path only, with the flag and the fallback warnings', () => {
-    expect(analyze).toContain("import {applyAiKeepPlan, requestAiKeepPlan} from '../stages/filters/cutsAiKeepPlan.ts';");
-    expect(analyze).toContain('if (speechCutsOn && env.CUTS_AI_KEEP_PLAN && env.GEMINI_API_KEY) {');
-    expect(analyze).toContain('await requestAiKeepPlan({words: activeWords, sourceDurationSec: activeDurationSec})');
-    expect(analyze).toContain('cuts_ai_keep_plan_applied:');
-    expect(analyze).toContain('cuts_ai_keep_plan_skipped:');
-    expect(analyze).toContain('...(cutsAiApplied ? {skip: true} : {})');
-    expect(analyze).toContain('const removalCap = cutsAiApplied ? CUTS_AI_MAX_TIMELINE_REMOVAL : maxRemoval;');
-    expect(analyze).toContain('aiKeepPlan: cutsAiDebug');
+  it('RETIRED (recording-cleanup policy, 2026-12-10): analyzeVideo never calls the keep-plan, so no model decides which sentences stay', () => {
+    expect(analyze).not.toMatch(/import [^;]* from '\.\.\/stages\/filters\/cutsAiKeepPlan\.ts'/);
+    expect(analyze).not.toContain('requestAiKeepPlan');
+    expect(analyze).not.toContain('applyAiKeepPlan');
+    expect(analyze).not.toContain('env.CUTS_AI_KEEP_PLAN &&');
+    expect(analyze).not.toContain('CUTS_AI_MAX_TIMELINE_REMOVAL');
+    expect(analyze).toContain("import {cleanupRetakeExclusions} from '../stages/filters/cleanupRetakes.ts';");
+    expect(analyze).toContain('const cleanup = cleanupRetakeExclusions(wordsOutsideRanges(activeWords, scriptCuts), {');
   });
   it('no visual model is switched on: the visual flags still key off cutsPath', () => {
     expect(analyze).toContain('const visualEditsOn = !cutsOnlyVisualsOff && visualToolkitsRequested(requestedEdits);');

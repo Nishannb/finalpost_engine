@@ -144,9 +144,12 @@ describe('WP7G: cuts debug dump', () => {
     const analyze = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pipeline', 'analyzeVideo.ts'), 'utf8');
     expect(analyze).toContain('if (speechCutsOn || env.CUTS_DEBUG) {');
     expect(analyze).toContain('writeCutsDebugDump({');
-    expect(analyze).toContain('aggressiveBackchannel: speechCutsOn');
-    expect(analyze).toContain('...(speechCutsOn ? {maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL, wholeVideo: true} : {})');
+    // Recording-cleanup policy (2026-12-10): the cuts path no longer cuts glued "yeah" or dedupes the whole video; it runs strict cleanup + immediate-restart detection only.
+    expect(analyze).toContain('strictCleanup: speechCutsOn,');
+    expect(analyze).not.toContain('aggressiveBackchannel: speechCutsOn');
+    expect(analyze).not.toContain('wholeVideo: true');
+    expect(analyze).toContain('maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL,');
     expect(analyze).toContain('const CUTS_RETAKE_MAX_REMOVAL = 0.5;');
-    expect(analyze).toContain('const maxRemoval = 0.55;');
+    expect(analyze).toContain('const removalCap = 0.55;');
   });
 });

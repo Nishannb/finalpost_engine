@@ -18,7 +18,7 @@ const module_ = stripComments(raw);
 describe('wiring is as WP6A left it', () => {
   it('analyzeVideo still has one call and the same gate (mvp full-edits, or teleprompter-clean), and does not call the new helper directly', () => {
     expect(analyze.match(/transcriptRetakeExclusions\(/g)).toHaveLength(1);
-    expect(analyze).toContain("if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {");
+    expect(analyze).toContain("} else if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean) {");
     expect(analyze).not.toContain('intraUtteranceRestarts');
     expect(analyze).toContain('transcriptRetakeDropped = transcriptRetakes.droppedTakes;');
     expect(analyze).toContain('warnings.push(`transcript_retakes_dropped:${transcriptRetakes.droppedTakes}`);');

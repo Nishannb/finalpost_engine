@@ -77,10 +77,12 @@ describe('cuts path: what must run', () => {
     const block = between('const silence = autoTrimSilence(', 'const merged = mergeTimeRanges(exclusions);');
     expect(block).toContain('removeFillers: true,');
     expect(block).toContain('nonSpeechExclusions(');
-    expect(block).toContain("if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {");
+    // recording-cleanup policy (2026-12-10): cuts / polish -> cleanupRetakeExclusions; mvp / teleprompter -> the legacy transcript retake trim
+    expect(block).toContain('if (speechCutsOn) {\n        const cleanup = cleanupRetakeExclusions(');
+    expect(block).toContain('cleanup_retakes_dropped:');
     expect(block).toContain('transcriptRetakeExclusions(');
     expect(block).toContain('transcript_retakes_dropped:');
-    const gated = block.slice(block.indexOf('if ((input.editProfile'), block.indexOf('if (silence.skipped'));
+    const gated = block.slice(block.indexOf('if (speechCutsOn) {'), block.indexOf('if (silence.skipped'));
     expect(gated).not.toContain('scriptText');
   });
   it('the cut timeline feeds the captions', () => {
