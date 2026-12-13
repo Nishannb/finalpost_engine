@@ -61,9 +61,22 @@ const KNOWN_BRAND =
 export const MAX_LOGO_GROUPS = 2;
 export const LOGO_GROUP_QUANTITIES = [3, 2] as const;
 export const DEFAULT_MAX_SLOTS = 12;
-/** Kinetic jobs ask for fewer, concrete cutaways: the talking head plus Kinetic type stays the edit. */
-export const KINETIC_MAX_BROLL_SLOTS = 5;
-const KINETIC_BROLL_SPACING_SEC = 8;
+/**
+ * 2026-12-13 (owner): Kinetic jobs ask for MANY B-roll assets. Each upload changes the frame's palette (full-frame cutaway, split, and with the RVM
+ * cutout behind the speaker), so a high count is what makes the edit change its look often. Was a hard cap of 5, 8 s apart.
+ * Target: one ask per KINETIC_BROLL_SEC_PER_ASK seconds of cleaned output, at least KINETIC_MIN_BROLL_ASKS, at most KINETIC_MAX_BROLL_SLOTS
+ * (well under the 48 bindings the bind route accepts).
+ */
+export const KINETIC_MAX_BROLL_SLOTS = 24;
+export const KINETIC_MIN_BROLL_ASKS = 4;
+export const KINETIC_BROLL_SEC_PER_ASK = 4;
+/** How many B-roll assets a Kinetic job of this (cleaned) length asks for. Used by the AI detector and the keyword fallback alike. */
+export function kineticBrollAskTarget(outputDurationSec: number): number {
+  if (!(outputDurationSec > 0)) return KINETIC_MIN_BROLL_ASKS;
+  return Math.max(KINETIC_MIN_BROLL_ASKS, Math.min(KINETIC_MAX_BROLL_SLOTS, Math.ceil(outputDurationSec / KINETIC_BROLL_SEC_PER_ASK)));
+}
+/** keyword fallback: start-to-start spacing; with 3.5 s windows that leaves ~1 s of speaker between two cutaways */
+export const KINETIC_BROLL_SPACING_SEC = 4.5;
 const KINETIC_BROLL_SEC = 3.5;
 
 /** Concrete, showable things (not abstractions). `screen` cues ask for a screenshot, the rest for a clip or image. */
@@ -157,9 +170,9 @@ export function buildLabeledAssetBrief(input: {
   aiSlots?: ReadonlyArray<Omit<LabeledAssetSlot, 'status'>>;
 }): LabeledAssetBrief {
   if (input.aiSlots) {
-    return {version: 1, outputDurationSec: input.outputDurationSec, slots: uniqueAsks(input.aiSlots).slice(0, input.maxSlots ?? DEFAULT_MAX_SLOTS).map(slot => ({...slot, status: 'needed' as const}))};
+    return {version: 1, outputDurationSec: input.outputDurationSec, slots: uniqueAsks(input.aiSlots).slice(0, input.maxSlots ?? (input.kinetic ? KINETIC_MAX_BROLL_SLOTS : DEFAULT_MAX_SLOTS)).map(slot => ({...slot, status: 'needed' as const}))};
   }
-  const maxSlots = input.maxSlots ?? DEFAULT_MAX_SLOTS;
+  const maxSlots = input.maxSlots ?? (input.kinetic ? KINETIC_MAX_BROLL_SLOTS : DEFAULT_MAX_SLOTS);
   const windowSec = input.windowSec ?? 12;
   const slots: LabeledAssetSlot[] = [];
   const seen = new Set<string>();
@@ -305,14 +318,15 @@ export function buildLabeledAssetBrief(input: {
 
 /**
  * Kinetic: B-roll slots on the CLEANED timeline. A slot is a concrete showable thing the speaker names (a place, a thing, a screen),
- * placed 3.5 s from the word, never in the opening 2 s or the last 1.5 s, at least 8 s apart, at most KINETIC_MAX_BROLL_SLOTS.
+ * placed 3.5 s from the word, never in the opening 2 s or the last 1.5 s, at least KINETIC_BROLL_SPACING_SEC apart, up to kineticBrollAskTarget(duration) (many: every asset changes the frame palette).
  * Ids are deterministic from the transcript (`asset_broll_<n>`), so the resume pass (same cleaned words) binds the same slots.
  */
 export function kineticBrollSlots(words: readonly CaptionWordLike[], outputDurationSec: number): Array<Omit<LabeledAssetSlot, 'status'>> {
   const out: Array<Omit<LabeledAssetSlot, 'status'>> = [];
   let lastStart = -Infinity;
   const clean = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-  for (let i = 0; i < words.length && out.length < KINETIC_MAX_BROLL_SLOTS; i++) {
+  const target = kineticBrollAskTarget(outputDurationSec);
+  for (let i = 0; i < words.length && out.length < target; i++) {
     const word = words[i]!;
     const cue = clean(word.text);
     const screen = SCREEN_CUE.test(cue);

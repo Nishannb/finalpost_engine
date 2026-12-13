@@ -2009,7 +2009,7 @@ async function analyzeVideoUnguarded(
         const mark = Date.now();
         let call: DirectorCall | null = null;
         try { call = await geminiDirectorCall(BROLL_DETECTOR_LABEL); } catch { call = null; }
-        const detection = await detectBrollOpportunities({words: captionWords, durationSec: timeline.outputDurationSec, call});
+        const detection = await detectBrollOpportunities({words: captionWords, durationSec: timeline.outputDurationSec, call, density: true}); // Kinetic: many asks, each upload changes the frame palette
         timings.brollOpportunities = Date.now() - mark;
         warnings.push(...detection.warnings);
         if (detection.source === 'ai') {

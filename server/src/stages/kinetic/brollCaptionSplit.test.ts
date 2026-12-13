@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {brollCoverageWindows, kineticCaptionMuteRanges, splitKineticSpecForBroll} from './brollCaptionSplit.ts';
-import {buildLabeledAssetBrief, kineticBrollSlots} from '../broll/labeledAssetBrief.ts';
+import {buildLabeledAssetBrief, KINETIC_BROLL_SPACING_SEC, kineticBrollAskTarget, kineticBrollSlots} from '../broll/labeledAssetBrief.ts';
 import {planLabeledAssetPlacements} from '../broll/labeledAssetPlacement.ts';
 import type {RenderSpec} from './schema.ts';
 
@@ -37,14 +37,14 @@ describe('Kinetic asset brief + placement', () => {
     const brief = buildLabeledAssetBrief({words, outputDurationSec: 30, kinetic: true});
     const broll = brief.slots.filter(s => s.kind === 'broll_clip');
     expect(broll.length).toBeGreaterThan(0);
-    expect(broll.length).toBeLessThanOrEqual(5);
+    expect(broll.length).toBeLessThanOrEqual(kineticBrollAskTarget(30));
     expect(brief.slots.some(s => s.id === 'asset_broll_1' && s.label === 'Optional B-roll clip')).toBe(false);
     for (const s of broll) {
       expect(s.accept).toEqual(['video', 'image']);
       expect(s.reason).toContain('You say');
     }
     const starts = kineticBrollSlots(words, 30).map(s => s.startSec);
-    starts.slice(1).forEach((t, i) => expect(t - starts[i]!).toBeGreaterThanOrEqual(8));
+    starts.slice(1).forEach((t, i) => expect(t - starts[i]!).toBeGreaterThanOrEqual(KINETIC_BROLL_SPACING_SEC));
   });
   it('Kinetic: a vertical still / clip is a full-frame cutaway, a landscape or unknown-size one a split; both windows are B-roll', () => {
     const brief = buildLabeledAssetBrief({words, outputDurationSec: 30, kinetic: true});

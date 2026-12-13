@@ -4,11 +4,12 @@ import {
   brollOpportunitiesToSlots,
   buildBrollOpportunityPrompt,
   detectBrollOpportunities,
+  kineticDensityOptions,
   selectBrollOpportunities,
   slotKindFor,
   type BrollWord,
 } from './brollOpportunities.ts';
-import {buildLabeledAssetBrief} from './labeledAssetBrief.ts';
+import {buildLabeledAssetBrief, KINETIC_MAX_BROLL_SLOTS, kineticBrollAskTarget} from './labeledAssetBrief.ts';
 
 /** words at 0.4 s spacing, uneven on purpose after index 20 (timestamps must come from the words, never a uniform guess) */
 const text = 'This person gave us a completely different way to think. Steve Jobs introduced the first iPhone in 2007 on stage. Amazon started as an online bookstore but today it runs the biggest cloud. I honestly cried when I saw it. Follow for more.';
@@ -145,5 +146,56 @@ describe('B-roll opportunities: detection', () => {
     expect((await detectBrollOpportunities({words, durationSec: DURATION, call: null})).source).toBe('unavailable');
     expect((await detectBrollOpportunities({words, durationSec: DURATION, call: async () => { throw new Error('gemini_budget'); }})).source).toBe('unavailable');
     expect((await detectBrollOpportunities({words, durationSec: DURATION, call: async () => 'not json'})).source).toBe('unavailable');
+  });
+});
+
+describe('Kinetic palette density (2026-12-13): many B-roll asks', () => {
+  it('target scales with length: 1 per 4 s, at least 4, at most 24', () => {
+    expect(kineticBrollAskTarget(10)).toBe(4);
+    expect(kineticBrollAskTarget(30)).toBe(8);
+    expect(kineticBrollAskTarget(60)).toBe(15);
+    expect(kineticBrollAskTarget(600)).toBe(KINETIC_MAX_BROLL_SLOTS);
+  });
+
+  /** 60 s of speech, one uploadable moment every 3.2 s (1.2 s of face between) */
+  const long: BrollWord[] = Array.from({length: 150}, (_, i) => ({text: `w${i}`, start: i * 0.4, end: i * 0.4 + 0.35}));
+  const dur = 60;
+  const many = {opportunities: Array.from({length: 18}, (_, k) => ({
+    start_word: 5 + k * 8, end_word: 8 + k * 8, category: 'place', detected_entity: `place ${k}`, visual_type: 'CONTEXTUAL_FOOTAGE',
+    upload_label: `Street scene ${k}`, priority: 'medium', visual_confidence: 0.6, recommended_duration: 2,
+  }))};
+
+  it('density mode asks the model for the target count and keeps far more than the old cap of 6', async () => {
+    let userPrompt = '';
+    const call = async (req: {system: string; user: string}) => { userPrompt = req.user; return JSON.stringify(many); };
+    const dense = await detectBrollOpportunities({words: long, durationSec: dur, call, density: true});
+    expect(userPrompt).toContain('PALETTE DENSITY');
+    expect(userPrompt).toContain(`about ${kineticBrollAskTarget(dur)} moments`);
+    expect(dense.source).toBe('ai');
+    if (dense.source !== 'ai') return;
+    expect(dense.slots.length).toBe(kineticBrollAskTarget(dur));
+    expect(dense.warnings[0]).toContain('density_target=15');
+
+    const plain = await detectBrollOpportunities({words: long, durationSec: dur, call});
+    expect(plain.source === 'ai' && plain.slots.length).toBeLessThanOrEqual(6);
+    expect(userPrompt).not.toContain('PALETTE DENSITY');
+  });
+
+  it('the Kinetic brief keeps all of them (no 12-slot cut); non-Kinetic keeps its default', async () => {
+    const dense = await detectBrollOpportunities({words: long, durationSec: dur, call: async () => JSON.stringify(many), density: true});
+    if (dense.source !== 'ai') throw new Error('expected ai');
+    expect(buildLabeledAssetBrief({words: long, outputDurationSec: dur, kinetic: true, aiSlots: dense.slots}).slots.length).toBe(15);
+    expect(buildLabeledAssetBrief({words: long, outputDurationSec: dur, aiSlots: dense.slots}).slots.length).toBe(12);
+  });
+
+  it('density still honours talking-head moments and one ask per picture', () => {
+    const raw = {opportunities: [
+      ...many.opportunities.slice(0, 3),
+      {...many.opportunities[3]!, talking_head_moment: true},
+      {...many.opportunities[4]!, upload_label: 'Street scene 0'},
+    ]};
+    const {kept} = selectBrollOpportunities(raw, long, dur, kineticDensityOptions(dur));
+    expect(kept.length).toBe(4);
+    expect(brollOpportunitiesToSlots(kept).length).toBe(3);
   });
 });

@@ -17,7 +17,7 @@
 import {z} from 'zod';
 
 import type {DirectorCall} from '../kinetic/director.ts';
-import {askKey, type LabeledAssetKind, type LabeledAssetSlot} from './labeledAssetBrief.ts';
+import {askKey, kineticBrollAskTarget, type LabeledAssetKind, type LabeledAssetSlot} from './labeledAssetBrief.ts';
 
 export type BrollWord = {text: string; start: number; end: number};
 
@@ -100,6 +100,24 @@ export function buildBrollOpportunityPrompt(words: readonly BrollWord[], duratio
     }
   });
   return `Video length: ${durationSec.toFixed(1)} s (vertical talking head). Transcript, one sentence per line, as index:word with the sentence start time:\n${lines.join('\n')}`;
+}
+
+/**
+ * 2026-12-13 (owner): PALETTE DENSITY for Kinetic edits. Every creator-uploaded asset changes the frame's palette (full-frame cutaway, split screen,
+ * and with the RVM cutout behind the speaker), so a Kinetic edit asks for MANY assets, spread across the whole video, instead of "fewer, better".
+ * Appended to the user prompt (it overrides rule 9 of the system prompt for this call only); talking-head moments and accuracy rules still hold.
+ */
+export function brollDensityAddendum(targetAsks: number, durationSec: number): string {
+  const every = Math.max(2, Math.round(durationSec / Math.max(1, targetAsks)));
+  return `
+
+PALETTE DENSITY (this edit, overrides rule 9): the edit changes the look of the frame often by cutting to, splitting with, or placing creator-uploaded visuals behind the speaker. Propose about ${targetAsks} moments (at least ${Math.max(1, Math.round(targetAsks * 0.8))}), roughly one every ${every} s, spread across the WHOLE video from the first seconds to the end. Use uploadable visual types (ENTITY_IMAGE, CONTEXTUAL_FOOTAGE, PRODUCT_VISUAL, SCREEN_VISUAL) for nearly all of them; each must need a DIFFERENT picture (rule 8). Prefer visuals with their own colour and setting (places, scenes, objects, screens, people, footage of the action). Keep each moment 1.5-3 s. Rules 1-8 still apply; only skip a line when the face truly carries it (rule 6).`;
+}
+
+/** Selector limits for a Kinetic density run: the target count, more screen time, shorter gaps, a slightly lower confidence floor. */
+export function kineticDensityOptions(durationSec: number): SelectOptions & {targetAsks: number} {
+  const targetAsks = kineticBrollAskTarget(durationSec);
+  return {targetAsks, maxCount: targetAsks, maxCoverage: 0.6, minGapSec: 1, minConfidence: 0.45};
 }
 
 const VisualType = z.enum(BROLL_VISUAL_TYPES);
@@ -289,12 +307,21 @@ export type BrollDetection =
   | {source: 'unavailable'; reason: string; warnings: string[]};
 
 /** Run the detector. Any failure (no call configured, budget refusal, bad JSON) is `unavailable`: the caller keeps its previous asks. */
-export async function detectBrollOpportunities(input: {words: readonly BrollWord[]; durationSec: number; call: DirectorCall | null; options?: SelectOptions}): Promise<BrollDetection> {
+export async function detectBrollOpportunities(input: {
+  words: readonly BrollWord[];
+  durationSec: number;
+  call: DirectorCall | null;
+  options?: SelectOptions;
+  /** 2026-12-13: Kinetic palette density = ask for many assets (brollDensityAddendum + kineticDensityOptions). Explicit `options` still win. */
+  density?: boolean;
+}): Promise<BrollDetection> {
   if (!input.call) return {source: 'unavailable', reason: 'not_configured', warnings: ['broll_opportunities:unavailable:not_configured']};
   if (input.words.length < 4) return {source: 'ai', opportunities: [], slots: [], warnings: ['broll_opportunities:ai:too_short']};
+  const density = input.density ? kineticDensityOptions(input.durationSec) : undefined;
   let text: string;
   try {
-    text = await input.call({system: BROLL_OPPORTUNITY_SYSTEM, user: buildBrollOpportunityPrompt(input.words, input.durationSec)});
+    const user = buildBrollOpportunityPrompt(input.words, input.durationSec) + (density ? brollDensityAddendum(density.targetAsks, input.durationSec) : '');
+    text = await input.call({system: BROLL_OPPORTUNITY_SYSTEM, user});
   } catch (error) {
     const reason = (error instanceof Error ? error.message : String(error)).slice(0, 80);
     return {source: 'unavailable', reason, warnings: [`broll_opportunities:unavailable:call_failed:${reason}`]};
@@ -306,14 +333,14 @@ export async function detectBrollOpportunities(input: {words: readonly BrollWord
     return {source: 'unavailable', reason: 'bad_json', warnings: ['broll_opportunities:unavailable:bad_json']};
   }
   if (!rawSchema.safeParse(raw).success) return {source: 'unavailable', reason: 'schema', warnings: ['broll_opportunities:unavailable:schema']};
-  const {kept, dropped} = selectBrollOpportunities(raw, input.words, input.durationSec, input.options);
+  const {kept, dropped} = selectBrollOpportunities(raw, input.words, input.durationSec, input.options ?? density ?? {});
   const slots = brollOpportunitiesToSlots(kept);
   return {
     source: 'ai',
     opportunities: kept,
     slots,
     warnings: [
-      `broll_opportunities:ai:kept=${kept.length},asked=${slots.length},dropped=${dropped.length}`,
+      `broll_opportunities:ai:kept=${kept.length},asked=${slots.length},dropped=${dropped.length}${density ? `,density_target=${density.targetAsks}` : ''}`,
       ...kept.map(o => `broll_opportunities:moment:${o.timestamp_start}-${o.timestamp_end}:${o.visual_type}:${o.detected_entity.slice(0, 40)}`),
       ...(dropped.length ? [`broll_opportunities:dropped:${dropped.slice(0, 8).join('|').slice(0, 180)}`] : []),
     ],
