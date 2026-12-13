@@ -96,7 +96,8 @@ describe('analyzeVideo wiring (source text)', () => {
   it('the trim is forced on for cuts: neither the captions-only nor the template switch skips it, and no script is needed', () => {
     expect(analyze).toContain('(captionsOnly && !teleprompterClean && !speechCutsOn) ||');
     expect(analyze).toContain('(Boolean(recipe && recipe.trimSilence === false) && !teleprompterClean && !speechCutsOn);');
-    expect(analyze).toContain("if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {");
+    // recording-cleanup policy (2026-12-10): the cuts path runs the deterministic cleanup retake pass (no script needed)
+    expect(analyze).toContain('if (speechCutsOn) {\n        const cleanup = cleanupRetakeExclusions(');
     expect(analyze).toContain('removeFillers: true,');
   });
   it('the denoise runs only on the cuts path with its switch on, before the trim, on the active talking-head', () => {

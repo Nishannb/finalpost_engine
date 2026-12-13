@@ -120,10 +120,10 @@ describe('analyzeVideo: the cuts / polish split (source text)', () => {
       'if (speechCutsOn && env.CUTS_DENOISE_ENABLED) {',
       '(captionsOnly && !teleprompterClean && !speechCutsOn) ||',
       '!teleprompterClean && !speechCutsOn);',
-      'aggressiveBackchannel: speechCutsOn,',
-      'if (speechCutsOn && env.CUTS_AI_KEEP_PLAN && env.GEMINI_API_KEY) {',
-      "if ((input.editProfile === 'mvp' && !captionsOnly) || teleprompterClean || speechCutsOn) {",
-      '...(speechCutsOn ? {maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL, wholeVideo: true} : {}),',
+      // recording-cleanup policy (2026-12-10): strict cleanup + deterministic restart detection replace the glued-yeah cut, the AI keep-plan and the whole-video dedupe
+      'strictCleanup: speechCutsOn,',
+      'if (speechCutsOn) {\n        const cleanup = cleanupRetakeExclusions(',
+      'maxRemovalFrac: CUTS_RETAKE_MAX_REMOVAL,',
       'if (speechCutsOn || env.CUTS_DEBUG) {',
     ]) expect(analyze, part).toContain(part);
   });

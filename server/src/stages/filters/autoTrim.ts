@@ -28,7 +28,21 @@ export type AutoTrimOptions = {
   speechRegions?: TimeRange[] | null;
   /** Pause shaping used only together with non-empty `speechRegions`. */
   pausePolicy?: {intentionalMaxSec: number; preservedSec: number; minGapSec: number};
+  /**
+   * Recording-cleanup policy (AI Clean Cut, Kinetic Typography, Layered Explainer: the `cuts` / `polish` speech path). Default false = the behaviour every other profile has today.
+   *  - Fillers: hesitation SOUNDS only (`isHesitationToken`: um, uh, uhm, erm, hm, hmm, mm...). "yeah" / "yep" / "ok" / "ah" / "eh" / "huh" are speech and are never cut here
+   *    (`aggressiveBackchannel` is ignored).
+   *  - Pauses: a pause between two words is kept whole up to the natural-pause length (`naturalPauseSec`, else the pace policy's `intentionalMaxSec`, else `NATURAL_PAUSE_SEC`);
+   *    a longer gap is shortened TO that length, never below it, so emphasis and rhythm stay and only dead air goes. With speech regions only VAD-silent time is cut (speech the
+   *    ASR missed stays). Lead-in / tail dead air is cut as before.
+   */
+  strictCleanup?: boolean;
+  /** strictCleanup only: the longest pause kept between two words (seconds). */
+  naturalPauseSec?: number;
 };
+
+/** strictCleanup: natural pause kept between words when no pace policy is known (the normal-pace `intentionalMaxSec` of stages/filters/speechActivity.ts). */
+export const NATURAL_PAUSE_SEC = 0.65;
 
 export type AutoTrimResult = {
   trimExclusions: TimeRange[];
@@ -103,7 +117,15 @@ export function autoTrimSilence(
   const exclusions: TimeRange[] = [];
 
   const regions = options.speechRegions;
-  if (regions && regions.length > 0) {
+  const strict = options.strictCleanup === true;
+  if (strict) {
+    naturalPauseCuts(exclusions, sorted, regions && regions.length > 0 ? regions : null, {
+      duration,
+      threshold,
+      padding,
+      pauseSec: Math.max(threshold, options.naturalPauseSec ?? options.pausePolicy?.intentionalMaxSec ?? NATURAL_PAUSE_SEC),
+    });
+  } else if (regions && regions.length > 0) {
     vadGapCuts(exclusions, sorted, regions, {
       duration,
       threshold,
@@ -136,8 +158,8 @@ export function autoTrimSilence(
   if (removeFillers) {
     for (let i = 0; i < sorted.length; i += 1) {
       const token = sorted[i]!;
-      const backchannel = isBackchannelToken(token.text);
-      if (!backchannel && !isFillerToken(token.text)) {
+      const backchannel = !strict && isBackchannelToken(token.text);
+      if (!backchannel && !(strict ? isHesitationToken(token.text) : isFillerToken(token.text))) {
         continue;
       }
       const span = token.end - token.start;
@@ -264,6 +286,43 @@ function vadGapCuts(
   if (duration - last.end > minGap) {
     cutInset(last.end, duration, last.end + guard, duration);
   }
+}
+
+/**
+ * strictCleanup: cut the dead air only. Between two words the pause is kept whole up to `pauseSec` and a longer one is shortened to `pauseSec` (half kept after the earlier word, half
+ * before the next). With `regions`, only VAD-silent time inside that window is cut. Before the first word and after the last, dead air is cut down to the padding.
+ */
+function naturalPauseCuts(
+  exclusions: TimeRange[],
+  sorted: WordToken[],
+  regions: TimeRange[] | null,
+  ctx: {duration: number; threshold: number; padding: number; pauseSec: number},
+): void {
+  const {duration, padding, pauseSec} = ctx;
+  const half = pauseSec / 2;
+  const first = sorted[0]!;
+  const last = sorted.at(-1)!;
+  const cutSilent = (from: number, to: number): void => {
+    if (to - from < MIN_CUT_SEC) return;
+    if (!regions) {
+      pushCut(exclusions, from, to);
+      return;
+    }
+    for (const sub of inactiveWithin(Math.max(0, from), Math.min(duration, to), regions)) pushCut(exclusions, sub.start, sub.end);
+  };
+  if (first.start > ctx.threshold) cutSilent(0, first.start - Math.min(padding, first.start));
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const current = sorted[i]!;
+    const next = sorted[i + 1]!;
+    if (next.start - current.end <= pauseSec) continue;
+    cutSilent(current.end + half, next.start - half);
+  }
+  if (duration - last.end > ctx.threshold) cutSilent(last.end + padding, duration);
+}
+
+/** A hesitation SOUND that is never a word (um, uh, uhm, erm, hm, hmm, mm, mhm...). Narrower than `isFillerToken` (no ah / eh / huh / uh-huh). */
+export function isHesitationToken(raw: string): boolean {
+  return HESITATION_TOKEN.test(stripWrap(raw));
 }
 
 export function isFillerToken(raw: string): boolean {
